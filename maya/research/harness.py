@@ -80,7 +80,9 @@ def excess_returns(filled: list[Sample], net: list[float],
     for s, r in zip(filled, net, strict=True):
         if s.direction not in (1, -1) or s.hold_ms <= 0 or s.symbol not in drift:
             return None
-        out.append(r - s.direction * math.expm1(drift[s.symbol] * s.hold_ms))
+        # ``r`` is already scaled by the trade's weight, so the hurdle is too:
+        # a 2x position would have earned 2x the drift by simply holding.
+        out.append(r - s.weight * s.direction * math.expm1(drift[s.symbol] * s.hold_ms))
     return out
 
 
@@ -199,7 +201,8 @@ def _base_report(hyp: Hypothesis, kind: str, samples: list[Sample],
                  seed: int) -> tuple[Report, list[Sample], list[float]]:
     cost = hyp.cost_model
     filled, missed = cost.fill(samples, seed=seed)
-    net = [cost.net(s.gross_return) for s in filled]
+    # Size applies to the whole trade, costs included (see Sample.weight).
+    net = [s.weight * cost.net(s.gross_return) for s in filled]
     rep = Report(hyp.id, kind, cost.name, cost.round_trip_bps,
                  trades=len(filled), missed=missed,
                  notes=list(getattr(samples, "notes", [])))
@@ -209,7 +212,7 @@ def _base_report(hyp: Hypothesis, kind: str, samples: list[Sample],
         rep.win_rate = len(wins) / len(net) * 100
         rep.profit_factor = (sum(wins) / -sum(losses)) if losses else float("inf")
         rep.t_stat = t_stat(net)
-        rep.mean_gross_bps = mean([s.gross_return for s in filled]) * 10_000
+        rep.mean_gross_bps = mean([s.weight * s.gross_return for s in filled]) * 10_000
         rep.mean_net_bps = mean(net) * 10_000
         rep.total_net_pct = sum(net) * 100
     return rep, filled, net
@@ -276,14 +279,21 @@ def evaluate(hyp: Hypothesis, samples: list[Sample], start: int, end: int,
 
 
 def run_research(hyp: Hypothesis, data: ResearchData,
-                 registry: HypothesisRegistry) -> Report:
+                 registry: HypothesisRegistry, prior_tests: int = 0) -> Report:
     """Test ``hyp`` on the research window and write a registry row.
 
     The row is written whether the test passes, fails or raises. A crash that
     left no trace would be a test that never counted towards the threshold.
+
+    ``prior_tests`` is a floor on how many tests came before this one. A
+    registry on a fresh machine (a cloud session, a new PC) does not hold the
+    tests recorded elsewhere, and counting only its own rows would judge the
+    new test against a lower bar than the real history earned.
     """
+    if prior_tests < 0:
+        raise ValueError("prior_tests cannot be negative")
     # This test counts towards its own threshold.
-    n_tests = registry.count_tests() + 1
+    n_tests = max(registry.count_tests(), prior_tests) + 1
     try:
         research = data.research
         samples = hyp.generate(research)

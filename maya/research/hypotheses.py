@@ -6,6 +6,7 @@ row for the old result stays either way.
 """
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 
 from maya.data.models import Candle
@@ -616,4 +617,83 @@ register(Hypothesis(
                 "close is 2R in profit, against baseline_1m_setups (lock only).",
     generate=_pipeline("trail_1r_after_2r"),
     timeframe="1m",
+))
+
+
+# -- Volatility-targeted trend ----------------------------------------------- #
+# Declared 2026-11-30, before any run, after trend_30d_hold_7d_pit failed only
+# its sign gate (t +3.66 against 2.94 needed, positive in 5 of 8 periods).
+# Signal, hold, coins, window and costs are that test's, unchanged. The one
+# difference is size: each trade is scaled to a fixed volatility target, the
+# standard time-series-momentum construction (Moskowitz, Ooi & Pedersen 2012,
+# "Time series momentum"). It asks whether the trend result was a few violent
+# periods (2021) carrying the rest. Every number is the textbook value, fixed
+# here, not searched:
+#
+# - realised vol: sample standard deviation of the 30 daily close-to-close
+#   returns ending at the entry candle (only data known at entry);
+# - target: 40% a year, the paper's value; 40% / sqrt(365) a day, because
+#   crypto trades every day;
+# - cap: 2x, so a coin quieter than 20% a year is not levered without limit.
+#
+# Size scales the net return (fees, slippage and funding included) and the
+# buy-and-hold hurdle (see Sample.weight). Without the cap, the t-stat and
+# sign gates would not depend on the target level at all, only the bps
+# figures would; the cap is the only place the 40% matters. Trades whose
+# realised vol cannot be computed (a zero or bad price in the window) are
+# dropped.
+VOL_TARGET_ANNUAL = 0.40
+VOL_LOOKBACK = 30
+VOL_MAX_WEIGHT = 2.0
+
+
+def realised_daily_vol(candles: list[Candle], i: int,
+                       lookback: int = VOL_LOOKBACK) -> float | None:
+    """Sample std of the ``lookback`` close-to-close returns ending at bar ``i``."""
+    if i < lookback:
+        return None
+    rets = []
+    for k in range(i - lookback + 1, i + 1):
+        prev, cur = candles[k - 1].close, candles[k].close
+        if prev <= 0 or cur <= 0:
+            return None
+        rets.append(cur / prev - 1.0)
+    m = sum(rets) / len(rets)
+    var = sum((r - m) ** 2 for r in rets) / (len(rets) - 1)
+    return math.sqrt(var) if var > 0 else None
+
+
+def vol_weight(vol: float, target_annual: float = VOL_TARGET_ANNUAL,
+               cap: float = VOL_MAX_WEIGHT) -> float:
+    return min((target_annual / math.sqrt(365)) / vol, cap)
+
+
+def voltarget_trend_samples(data: dict[str, list[Candle]]) -> list[Sample]:
+    """trend_samples' trades, unchanged, each sized to the volatility target."""
+    index = {sym: {c.timestamp: i for i, c in enumerate(cs)} for sym, cs in data.items()}
+    out = SampleList()
+    dropped = 0
+    for s in trend_samples(data):
+        i = index[s.symbol][s.timestamp]
+        vol = realised_daily_vol(data[s.symbol], i)
+        if vol is None:
+            dropped += 1
+            continue
+        out.append(Sample(s.timestamp, s.gross_return, s.symbol, s.direction, s.hold_ms,
+                          weight=vol_weight(vol)))
+    if dropped:
+        out.notes.append(f"{dropped} trades dropped: realised vol not computable")
+    return out
+
+
+register(Hypothesis(
+    id="trend_voltarget_pit",
+    description="trend_30d_hold_7d_pit with each trade sized to a 40%/yr volatility target "
+                "(30-day realised vol, max 2x); costs, funding and the buy-and-hold hurdle "
+                "scale with size.",
+    generate=lambda data: point_in_time(voltarget_trend_samples(data)),
+    timeframe="1d",
+    symbols=PIT_SYMBOLS,
+    start=PIT_WINDOW[0],
+    end=PIT_WINDOW[1],
 ))
