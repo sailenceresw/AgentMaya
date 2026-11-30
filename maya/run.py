@@ -314,6 +314,15 @@ def _report(nodes: TradingNodes, journal: TradeJournal, processed: int) -> None:
     else:
         logger.info("No trades were taken in this run.")
 
+    llm = nodes.strategy.llm
+    if llm.enabled:
+        u = llm.usage
+        logger.info("--- LLM veto this run ---")
+        logger.info("API calls         : {} ({} in / {} out tokens)",
+                    u["calls"], u["input_tokens"], u["output_tokens"])
+        logger.info("Verdicts          : {} approved, {} vetoed, {} failed open",
+                    u["approvals"], u["vetoes"], u["failed_open"])
+
     # Only worth printing when it says something the run summary doesn't.
     older = lifetime.get("trades", 0) - run.get("trades", 0)
     if older > 0:

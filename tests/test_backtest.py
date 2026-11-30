@@ -1,5 +1,7 @@
 """Tests for the backtester — metrics math and the runner reusing the real
 pipeline over synthetic/scripted candles (no network needed)."""
+import pytest
+
 from maya.backtest.metrics import BacktestMetrics, compute_metrics, _max_drawdown_pct, _sharpe_annualized
 from maya.backtest.runner import run_backtest
 from maya.config import RunMode, Settings
@@ -136,3 +138,54 @@ def test_open_position_at_end_of_backtest_is_marked_to_the_last_close():
     expected_gross_sign = 1 if last_close < entry else -1   # the scenario trade is a short
     assert (metrics.total_pnl_usdt + metrics.total_fees) * expected_gross_sign > 0
     assert metrics.end_equity == metrics.start_equity + metrics.total_pnl_usdt
+
+
+# -- account-level metrics (Sortino, CAGR, Calmar) ----------------------------- #
+def _rows(pnls):
+    """Invented trade rows in the journal's shape."""
+    return [{"result": "win" if p > 0 else "loss", "pnl_usdt": p, "fees_usdt": 0.0}
+            for p in pnls]
+
+
+def test_return_cagr_and_calmar_on_a_known_curve():
+    from maya.backtest.metrics import compute_metrics
+
+    day = 86_400_000
+    # 100 -> 121 over exactly 365 days with one 10% dip: CAGR 21%, maxDD 10%.
+    curve = {0: 100.0, 100 * day: 110.0, 200 * day: 99.0, 365 * day: 121.0}
+    m = compute_metrics(curve, _rows([21.0]), 100.0)
+    assert m.return_pct == 21.0
+    assert m.cagr_pct == pytest.approx(21.0, abs=0.01)
+    assert m.max_drawdown_pct == 10.0
+    assert m.calmar == pytest.approx(2.1, abs=0.01)
+
+
+def test_short_runs_are_not_annualised():
+    from maya.backtest.metrics import compute_metrics
+
+    day = 86_400_000
+    m = compute_metrics({0: 100.0, 10 * day: 150.0}, _rows([50.0]), 100.0)
+    assert m.return_pct == 50.0
+    assert m.cagr_pct is None and m.calmar is None
+
+
+def test_sortino_counts_only_downside_and_needs_a_losing_day():
+    from maya.backtest.metrics import _sortino_annualized
+
+    assert _sortino_annualized([0.01, 0.02, 0.03]) is None        # no losing day
+    # Same mean, same downside, very different upside spread: Sortino equal,
+    # because upside volatility is not risk.
+    a = _sortino_annualized([0.02, 0.02, -0.01, 0.01])
+    b = _sortino_annualized([0.05, -0.01, -0.01, 0.01])
+    assert a is not None and b is not None
+    assert a > b                                                  # b has more downside
+    c = _sortino_annualized([0.04, 0.0, -0.01, 0.01])
+    assert c == pytest.approx(a)
+
+
+def test_wiped_out_account_reports_minus_100_cagr():
+    from maya.backtest.metrics import compute_metrics
+
+    day = 86_400_000
+    m = compute_metrics({0: 100.0, 200 * day: 0.0}, _rows([-100.0]), 100.0)
+    assert m.cagr_pct == -100.0

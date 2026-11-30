@@ -105,6 +105,10 @@ def run_backtest(settings: Settings, candles: Iterator[Candle],
     return metrics
 
 
+def _opt(value, fmt: str, missing: str) -> str:
+    return missing if value is None else fmt.format(value)
+
+
 def _print_report(m: BacktestMetrics, start: str, end: str) -> None:
     logger.info("=== Backtest Report: {} -> {} ===", start, end)
     logger.info("Trades            : {}", m.trades)
@@ -113,7 +117,13 @@ def _print_report(m: BacktestMetrics, start: str, end: str) -> None:
     logger.info("Total PnL         : ${:.2f} (${:.2f} -> ${:.2f})",
                 m.total_pnl_usdt, m.start_equity, m.end_equity)
     logger.info("Max drawdown      : {:.2f}%", m.max_drawdown_pct)
+    logger.info("Return on account : {:+.2f}%", m.return_pct)
+    logger.info("CAGR              : {}", _opt(m.cagr_pct, "{:+.2f}%",
+                                              "n/a (under 90 days)"))
     logger.info("Sharpe (annual)   : {:.2f}", m.sharpe_annualized)
+    logger.info("Sortino (annual)  : {}", _opt(m.sortino_annualized, "{:.2f}",
+                                              "n/a (no losing days)"))
+    logger.info("Calmar            : {}", _opt(m.calmar, "{:.2f}", "n/a"))
     logger.info("Expectancy/trade  : ${:.2f}", m.expectancy)
     logger.info("--- Spec 14.1 backtesting gate ---")
     gate = m.passes_gate()

@@ -19,6 +19,49 @@ python -m pip install -r requirements.txt
 (`ccxt` and `anthropic` are only imported when you actually use real-exchange or
 LLM modes, so simulation runs even without them.)
 
+## Check a machine before running it (`python -m maya.selfcheck`)
+
+```bash
+python -m pip install -r requirements.txt pytest ruff
+python -m maya.selfcheck            # about a minute; --quick skips the tests
+```
+
+It prints PASS/FAIL per check and ends with `READY` or `NOT READY` (exit code
+0 or 1). It works on Windows, macOS and Linux, and it is offline: no keys, no
+orders, no network. It checks:
+
+- the Python version, and that every package imports. On Windows, `xxhash`
+  is checked by name, because Smart App Control once blocked its DLL and
+  nothing that loads LangGraph could start;
+- the test suite and lint;
+- a 200-candle sim run and the scripted demo trade, which goes through
+  signal, strategy, risk, execution and journal;
+- that the research harness loads its hypotheses;
+- what a plain `python -m maya` in this folder would start as, read from
+  `.env`. Only the mode, the venue and the *names* of secrets that are set
+  are printed, never their values. A `.env` that is in live mode and armed
+  is flagged.
+
+The sim and demo runs happen in a throwaway folder with every inherited
+`MAYA_*` and key variable removed. The journal restores risk state on the next
+start, so sim trades written to this folder's `maya_journal.db` would leak into
+a real run, and a local `.env` must not be able to turn a check live.
+
+A `READY` means the software works on this machine. It says nothing about the
+strategy: no setup has passed both research and holdout (README, "Results").
+
+### Then, on the venue (read-only)
+
+```powershell
+# Windows PowerShell; on macOS/Linux use: MAYA_MODE=testnet MAYA_VENUE=hyperliquid python -m maya.check_metamask
+$env:MAYA_MODE="testnet"; $env:MAYA_VENUE="hyperliquid"; python -m maya.check_metamask
+Remove-Item env:MAYA_MODE, env:MAYA_VENUE
+```
+
+`check_metamask` never places or cancels anything. `check_hyperliquid` (the
+SDK route) is **not** purely read-only: before it reports, it closes any open
+position it finds without a stop. Run it only when that is what you want.
+
 ## Quick start (simulation, no keys)
 
 ```bash
@@ -1119,6 +1162,17 @@ absorption and AMT phase in a backtest run on **real order flow**, not a
 reconstruction. Only caches written before that column existed fall back to
 synthetic ticks, and the loader logs when it does.
 
+Besides the gate, the report prints account-level numbers:
+
+- **Return on account:** the change in equity over the run, in percent.
+- **CAGR:** the annualised return. It is left blank for runs shorter than 90
+  days, because annualising a few weeks turns noise into a headline.
+- **Sortino:** like Sharpe, but it counts only losing days as risk.
+- **Calmar:** CAGR divided by max drawdown.
+
+Drawdown is still measured on the realised equity curve, so it is understated
+while trades are open (see `maya/backtest/metrics.py`).
+
 ### Get the data once, then work offline
 
 ```bash
@@ -1431,6 +1485,11 @@ When enabled, an LLM reviews each trade the rules already approved and may
   actually chosen is reviewed, with that coin's real signal.
 - **Context:** with `MAYA_PULSE_ENABLED=true` the review also receives
   MetaMask Pulse's market summary (see the MetaMask section).
+- **What it cost:** when the veto is on, the end-of-run summary prints its
+  API calls, input and output tokens (thinking included, as billed), and how
+  many trades it approved, vetoed or approved by failing open. Prices are not
+  hard-coded because they change; multiply by the current rates for the
+  model. Whether a vetoed trade would have won is not measured yet.
 
 ## Optional LangSmith tracing
 
@@ -1493,6 +1552,11 @@ python -m pytest -q
 
 Covers the order-flow indicators, the risk limits/kill-switch, and an
 end-to-end integration run through the LangGraph pipeline.
+
+`requirements.txt` does not install `pytest` or `ruff`; add them with
+`python -m pip install pytest ruff`. GitHub Actions
+(`.github/workflows/tests.yml`) runs lint and the suite on Linux and Windows,
+with Python 3.11 and 3.13, for every pull request and every push to `main`.
 
 ## How the graph is wired
 

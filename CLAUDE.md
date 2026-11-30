@@ -31,6 +31,7 @@ in safe **simulation mode by default**: no keys, no orders.
 ```bash
 python -m pip install -r requirements.txt
 python -m pytest -q                                   # all tests, ~10s, no network
+python -m maya.selfcheck                              # is this machine ready? offline, ~1 min
 ruff check maya tests --select F,E9,B                 # keep this clean
 python -m maya                                        # sim, 200 candles
 MAYA_SCENARIO=true MAYA_MAX_CANDLES=0 python -m maya  # scripted demo trade, end to end
@@ -72,6 +73,7 @@ maya/
   api/server.py    token-protected monitoring API + phone dashboard + halt switch
   api/telegram.py  Telegram bot: alerts + /status /trades /chart /halt confirm (off by default;
                    allow-listed chats only; stdlib HTTP; tests use a fake transport)
+  selfcheck.py     offline readiness check for a new machine (sim runs in a temp dir)
   check_connection.py / check_metamask.py / check_hyperliquid.py / check_telegram.py
                    startup preflights (Binance / Hyperliquid via mm / Hyperliquid via SDK /
                    Telegram bot token + chat id)

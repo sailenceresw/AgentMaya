@@ -113,3 +113,31 @@ def test_every_failure_approves_because_the_risk_layer_is_the_hard_gate(reply, r
 def test_disabled_filter_never_calls_the_api():
     f = LLMFilter(Settings(llm_enabled=False))
     assert f.review(_intent(), _sig()) == (True, "llm_disabled")
+
+
+# -- usage accounting ------------------------------------------------------------ #
+def test_usage_counts_tokens_and_verdicts():
+    reply = _msg('{"approve": false, "reason": "late entry"}')
+    reply.usage_metadata = {"input_tokens": 900, "output_tokens": 150, "total_tokens": 1050}
+    f, _ = _filter(reply)
+    f.review(_intent(), _sig())
+    f.review(_intent(), _sig())
+    assert f.usage == {"calls": 2, "input_tokens": 1800, "output_tokens": 300,
+                       "vetoes": 2, "approvals": 0, "failed_open": 0}
+
+
+def test_failures_are_counted_as_failed_open_not_as_approvals():
+    f, _ = _filter(RuntimeError("network down"))
+    assert f.review(_intent(), _sig())[0] is True
+    f2, _ = _filter(_msg("not json"))
+    f2.review(_intent(), _sig())
+    assert f.usage["failed_open"] == 1 and f.usage["calls"] == 0
+    # The unreadable reply did reach the API, so it is billed and counted.
+    assert f2.usage["failed_open"] == 1 and f2.usage["calls"] == 1
+    assert f.usage["approvals"] == f2.usage["approvals"] == 0
+
+
+def test_disabled_filter_records_nothing():
+    f = LLMFilter(Settings(llm_enabled=False))
+    f.review(_intent(), _sig())
+    assert f.usage["calls"] == 0 and f.usage["approvals"] == 0

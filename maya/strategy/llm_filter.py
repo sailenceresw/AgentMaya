@@ -136,6 +136,13 @@ class LLMFilter:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("LLM layer disabled (import/init failed): {}", exc)
                 self.enabled = False
+        # What the veto has cost and done this run, so whether it earns its
+        # keep can be judged later: calls reaching the API, the tokens they
+        # used (thinking included, as billed), and the verdicts they gave.
+        # Prices are left out on purpose: they change, and a stale table here
+        # would print a wrong dollar figure with false confidence.
+        self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0,
+                      "vetoes": 0, "approvals": 0, "failed_open": 0}
         self._pulse: PulseContext | None = None
         if self.enabled and settings.pulse_enabled:
             try:
@@ -178,7 +185,9 @@ class LLMFilter:
                 msg = self._llm.invoke(messages, config=config)
         except Exception as exc:  # noqa: BLE001
             logger.warning("LLM review failed, approving by default: {}", exc)
+            self.usage["failed_open"] += 1
             return True, f"llm_error:{exc}"
+        self._count_tokens(msg)
 
         # The deterministic risk layer is the hard gate; the LLM can only add
         # a veto. So every way the review fails to produce a verdict approves,
@@ -186,9 +195,11 @@ class LLMFilter:
         stop_reason = (getattr(msg, "response_metadata", None) or {}).get("stop_reason")
         if stop_reason == "refusal":
             logger.warning("LLM declined to review the trade; approving by default")
+            self.usage["failed_open"] += 1
             return True, "llm_refused"
         if stop_reason == "max_tokens":
             logger.warning("LLM review hit max_tokens before a verdict; approving by default")
+            self.usage["failed_open"] += 1
             return True, "llm_truncated"
         # AIMessage.text joins the text blocks and skips thinking blocks.
         text = msg.text
@@ -196,5 +207,14 @@ class LLMFilter:
             data = json.loads(text)
         except json.JSONDecodeError as exc:
             logger.warning("LLM verdict was not valid JSON, approving by default: {}", exc)
+            self.usage["failed_open"] += 1
             return True, f"llm_error:{exc}"
-        return bool(data.get("approve", True)), str(data.get("reason", ""))
+        approved = bool(data.get("approve", True))
+        self.usage["approvals" if approved else "vetoes"] += 1
+        return approved, str(data.get("reason", ""))
+
+    def _count_tokens(self, msg) -> None:
+        self.usage["calls"] += 1
+        meta = getattr(msg, "usage_metadata", None) or {}
+        self.usage["input_tokens"] += int(meta.get("input_tokens") or 0)
+        self.usage["output_tokens"] += int(meta.get("output_tokens") or 0)

@@ -1,0 +1,33 @@
+name: tests
+
+# The suite is offline by design (exchanges, the mm CLI and the Anthropic
+# client are fakes), so CI needs no secrets and never trades.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux catches most breakage; Windows is the development laptop
+        # (Smart App Control once blocked an xxhash DLL there).
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: python -m pip install -r requirements.txt pytest ruff
+      - run: python -m ruff check maya tests --select F,E9,B
+      - run: python -m pytest -q
+        env:
+          MAYA_MODE: sim

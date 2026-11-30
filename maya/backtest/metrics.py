@@ -31,6 +31,15 @@ class BacktestMetrics:
     equity_curve: list[tuple[int, float]] = field(default_factory=list)
     # Post-only simulation summary (ExecutionEngine.maker), or None.
     maker: dict | None = None
+    # Account-level return over the run, in percent of start equity.
+    return_pct: float = 0.0
+    # Compound annual growth. None when the run spans under MIN_DAYS_TO_ANNUALISE
+    # days: annualising a fortnight turns noise into a headline number.
+    cagr_pct: float | None = None
+    # Like Sharpe, but only losing days count as risk. None without losing days.
+    sortino_annualized: float | None = None
+    # CAGR divided by max drawdown. None when either is undefined or zero.
+    calmar: float | None = None
 
     @property
     def gross_pnl_usdt(self) -> float:
@@ -75,6 +84,33 @@ def _sharpe_annualized(daily_returns: list[float]) -> float:
     return (mean / std) * math.sqrt(365)
 
 
+MIN_DAYS_TO_ANNUALISE = 90
+_DAY_MS = 86_400_000
+
+
+def _sortino_annualized(daily_returns: list[float]) -> float | None:
+    if len(daily_returns) < 2:
+        return None
+    mean = sum(daily_returns) / len(daily_returns)
+    # Downside deviation against a zero target, over all days (the standard
+    # definition), not just the losing ones: averaging over losers only would
+    # make a strategy with rare big losses look as risky as one with many.
+    downside = math.sqrt(sum(min(r, 0.0) ** 2 for r in daily_returns) / len(daily_returns))
+    if downside == 0:
+        return None
+    return (mean / downside) * math.sqrt(365)
+
+
+def _cagr_pct(start_equity: float, end_equity: float, first_ms: int,
+              last_ms: int) -> float | None:
+    days = (last_ms - first_ms) / _DAY_MS
+    if days < MIN_DAYS_TO_ANNUALISE or start_equity <= 0:
+        return None
+    if end_equity <= 0:
+        return -100.0
+    return ((end_equity / start_equity) ** (365 / days) - 1) * 100
+
+
 def compute_metrics(daily_equity: dict[int, float], trade_rows: list,
                      start_equity: float) -> BacktestMetrics:
     """
@@ -97,6 +133,10 @@ def compute_metrics(daily_equity: dict[int, float], trade_rows: list,
     gross_profit = sum(r["pnl_usdt"] for r in wins)
     gross_loss = -sum(r["pnl_usdt"] for r in losses)
     total_pnl = sum(r["pnl_usdt"] for r in trade_rows)
+    max_dd = _max_drawdown_pct(equity_series)
+    cagr = (_cagr_pct(start_equity, end_equity, days_sorted[0], days_sorted[-1])
+            if days_sorted else None)
+    sortino = _sortino_annualized(daily_returns)
 
     return BacktestMetrics(
         trades=n,
@@ -105,10 +145,15 @@ def compute_metrics(daily_equity: dict[int, float], trade_rows: list,
         total_pnl_usdt=round(total_pnl, 2),
         start_equity=start_equity,
         end_equity=round(end_equity, 2),
-        max_drawdown_pct=round(_max_drawdown_pct(equity_series), 2),
+        max_drawdown_pct=round(max_dd, 2),
         sharpe_annualized=round(_sharpe_annualized(daily_returns), 2),
         expectancy=round(total_pnl / n, 2) if n else 0.0,
         total_fees=round(sum((r["fees_usdt"] or 0.0) for r in trade_rows
                              if "fees_usdt" in r.keys()), 2),
         equity_curve=[(d, daily_equity[d]) for d in days_sorted],
+        return_pct=round((end_equity - start_equity) / start_equity * 100, 2)
+        if start_equity > 0 else 0.0,
+        cagr_pct=None if cagr is None else round(cagr, 2),
+        sortino_annualized=None if sortino is None else round(sortino, 2),
+        calmar=round(cagr / max_dd, 2) if cagr is not None and max_dd > 0 else None,
     )
