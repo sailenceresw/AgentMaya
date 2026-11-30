@@ -1,9 +1,23 @@
-"""Shared test setup."""
+"""Shared test setup.
+
+Tests never touch the network and never read the developer's configuration.
+Two guards, because they cover different sources:
+
+* ``.env`` — ignored entirely (``_ignore_local_dotenv``), so tests see the
+  built-in defaults and are never configured by a file that holds a wallet key.
+* the process environment — it wins over ``.env`` in pydantic-settings, so a
+  shell that exports ``MAYA_LANGSMITH_TRACE`` could still switch tracing on.
+  Pinning it off here keeps graph tests from sending traces.
+"""
 from __future__ import annotations
+
+import os
 
 import pytest
 
 from maya.config import Settings
+
+os.environ["MAYA_LANGSMITH_TRACE"] = "off"
 
 
 @pytest.fixture(autouse=True)
