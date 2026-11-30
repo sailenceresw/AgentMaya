@@ -1447,6 +1447,32 @@ MAYA_LANGSMITH_PROJECT=maya
 - **EU accounts:** set `LANGSMITH_ENDPOINT=https://eu.api.smith.langchain.com`.
 - Tests pin `MAYA_LANGSMITH_TRACE=off` (`tests/conftest.py`), so a key in your
   `.env` never sends test runs.
+- **Scanner agent:** `python -m maya.scan_run` does not run the LangGraph
+  pipeline. It calls the scanner directly, so it has its own spans. In `graph`
+  scope each step is one `maya_scan_step` trace containing `scan` (every coin
+  with its setup, net R:R, fee share and rejection reason), `review_best` and,
+  while a trade is open, `manage_position`.
+
+### LangSmith shows no agent runs?
+
+Check these in order:
+
+1. **Is the tracing code installed?** `python -c "import maya.tracing"` must
+   succeed. If it fails, the branch you run doesn't have it yet.
+2. **Is the scope `graph`?** `off` sends nothing. `llm` traces only LLM veto
+   calls, which need `MAYA_LLM_ENABLED=true` *and* a trade that has already
+   passed every rule — with this strategy that can be zero for days. To see
+   the agent itself, use `MAYA_LANGSMITH_TRACE=graph`.
+3. **Did startup confirm it?** The log must show
+   `LangSmith tracing ON: scope=graph project=…`. A warning that
+   `LANGSMITH_API_KEY is empty` means the key isn't loaded (wrong `.env`, or
+   the container wasn't given it).
+4. **Right project?** Traces go to `MAYA_LANGSMITH_PROJECT` (default `maya`),
+   not LangSmith's `default` project.
+5. **Can the machine reach LangSmith?** Lines like
+   `Failed to multipart ingest runs … api.smith.langchain.com` mean the runs
+   were created but the network refused the upload (firewall, proxy, or the
+   wrong region — EU keys need the EU endpoint).
 
 ## Tests
 
