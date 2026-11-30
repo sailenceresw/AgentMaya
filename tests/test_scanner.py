@@ -210,3 +210,68 @@ def test_dashboard_snapshot_includes_the_latest_scan_and_fees(setup_candles):
     assert snap["config"]["round_trip_fee_pct"] == pytest.approx(0.26)
     assert snap["config"]["agent"] == "scanner"
     assert snap["position"]["symbol"] == "BTCUSDT"
+
+
+# -- LangSmith: the scanner agent is plain Python, so it needs its own spans ---- #
+def _traced_agent(setup_candles, monkeypatch, **kw):
+    """A ScanAgent whose scanner records the LangSmith run tree during scan()."""
+    from maya.execution.engine import ExecutionEngine
+    from maya.journal.store import TradeJournal
+    from maya.risk.manager import RiskManager
+    from maya.scan_run import ScanAgent
+    from langsmith.run_helpers import get_current_run_tree
+
+    settings = _settings(**kw)
+    risk = RiskManager(settings, 1000)
+    scanner = _scanner(setup_candles)
+    scanner.risk = risk
+    seen: dict = {}
+    real_scan = scanner.scan
+
+    def spy_scan(now_ts):
+        rt = get_current_run_tree()
+        seen["span"] = rt.name if rt else None
+        seen["parent_id"] = rt.parent_run_id if rt else None
+        return real_scan(now_ts)
+
+    real_kill = risk.check_kill_switch
+
+    def spy_kill(*a, **k):                        # first call inside step()
+        rt = get_current_run_tree()
+        seen["step"] = (rt.name, rt.id) if rt else None
+        return real_kill(*a, **k)
+
+    scanner.scan = spy_scan
+    risk.check_kill_switch = spy_kill
+    agent = ScanAgent(settings, TradeJournal(db_path=":memory:"), scanner,
+                      ExecutionEngine(settings), risk)
+    return settings, agent, seen
+
+
+def test_scan_step_is_traced_when_graph_scope_is_on(setup_candles, monkeypatch):
+    """Regression: MAYA_LANGSMITH_TRACE=graph showed nothing for scan_run,
+    because the scanner never calls graph.invoke — tracing_context only
+    records runnables and @traceable functions."""
+    from unittest.mock import MagicMock
+
+    import maya.tracing as tracing
+
+    monkeypatch.setattr(tracing, "_client", lambda s: MagicMock())   # no network
+    settings, agent, seen = _traced_agent(
+        setup_candles, monkeypatch, langsmith_trace="graph", langsmith_api_key="lsv2_x")
+    with tracing.trace(settings, "graph", tags=["scanner"]):
+        opened = agent.step(now_ts=setup_candles[-1].timestamp)
+    assert opened is not None                     # tracing changed no decision
+    step_name, step_id = seen["step"]
+    assert step_name == "maya_scan_step"
+    assert seen["span"] == "scan" and seen["parent_id"] == step_id
+
+
+def test_scan_step_sends_nothing_when_tracing_is_off(setup_candles, monkeypatch):
+    import maya.tracing as tracing
+
+    settings, agent, seen = _traced_agent(setup_candles, monkeypatch)   # trace=off
+    with tracing.trace(settings, "graph"):
+        opened = agent.step(now_ts=setup_candles[-1].timestamp)
+    assert opened is not None
+    assert seen["span"] is None and seen["step"] is None
