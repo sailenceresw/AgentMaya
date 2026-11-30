@@ -201,13 +201,21 @@ time of the test.
 | `funding_negative_long` (its long half, declared after the split) | 1,141 | +98.98 bps | +3.14 (2.91) | – | **fail**: only +36.5 bps beyond buy-and-hold, t 1.16 |
 | `trend_30d_hold_7d_pit` (point-in-time top 15, dead coins included, 2021-01 to 2026-11) | 4,256 | +88.79 bps | +3.66 (2.94) | – | **fail**: positive in 5 of 8 periods |
 | `funding_extreme_reversal_pit` (same coins) | 1,969 | −24.96 bps | −0.88 (2.96) | – | **fail** |
+| `trend_voltarget_pit` (the pit trend sized to a 40%/yr vol target, max 2×; declared before running) | 4,259 | +33.28 bps (gross +38.34) | +3.28 (2.99) | not run yet | **pass (research only)**: positive in 6 of 8 periods, +42.45 bps beyond buy-and-hold (t +4.19) |
 | `mtf_15s_trigger` | | | | | blocked: needs trade-level history |
 
 `kronos_small_15m` has no "needed" figure because it ran for about 36 hours.
 It took its threshold (2.24) when it started, before later tests raised the
 bar. The fail does not depend on that.
 
-**Nothing has passed.** Notes on the results:
+**One research pass, nothing proven.** `trend_voltarget_pit` cleared all five
+research gates (run 2026-11-30 on `data.binance.vision` daily dumps, all
+checksums verified). It has not faced the holdout, and a research pass is not
+evidence of profit: `trend_30d_hold_7d_2020_2024` also passed research and then
+lost −127.57 bps per trade on its holdout. Its sub-periods are uneven (+164,
++42, +36, −24, +89, +4, −1, +13 bps; the newest four are weak), and it was
+measured at Binance taker costs (10 bps), not the ~26–29 bps MetaMask route.
+Notes on the results:
 
 - **The 1m and 15m ideas lose about the round trip.** Gross is about 0 bps
   and net about −10 bps, so the fee is the whole result. On the 1m setups the
