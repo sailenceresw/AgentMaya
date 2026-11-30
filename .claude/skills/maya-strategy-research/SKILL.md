@@ -40,7 +40,11 @@ and loses money live.
    Wallet on Hyperliquid (exchange fee plus a 10 bps builder fee per side),
    plus funding on multi-day holds. The 1m and 15m order-flow ideas grossed
    about 0 bps, so the fee was the entire result. Favour horizons where the
-   expected move is many times the cost.
+   expected move is many times the cost. And judge an idea at the cost of
+   the venue it will actually trade on: a pass at Binance taker costs does
+   not carry over to Hyperliquid through MetaMask. Declare that cost
+   (`costs.custom(...)`) in the hypothesis, or run a second declared check
+   at it before going live.
 
 5. **Don't relax the gates after the fact.** A pass needs: ≥100 trades,
    mean net > 0, t ≥ the corrected threshold, positive in ≥6 of 8
@@ -94,6 +98,28 @@ Things already measured as failures (see `python -m maya.research failures`)
 shouldn't be re-proposed under a new name. The `run` command prints them
 first for exactly this reason.
 
+### Ideas from outside are claims, not evidence
+
+A strategy from a GitHub repo, a video, a thread or an equity-curve
+screenshot carries no validation into this repo. Its published win rate and
+backtest are the source's in-sample result. Before it becomes a hypothesis,
+freeze all of it in the declaration comment, and record the source (URL,
+commit, retrieval date):
+
+- the instrument and venue (a stock or spot claim says nothing about a
+  Hyperliquid perp), the timeframe, and how a bar closes;
+- the exact formula, including how indicators are seeded;
+- entry, abstention, stop, target and time exit;
+- the costs and funding it assumed;
+- how many variants the source tried before showing this one (parameter
+  sets, coins, timeframes).
+
+Those trials count towards the multiple-testing bar too, so add them to
+`--prior-tests` when they are known, and say so when they aren't. If the
+source can't supply a complete rule, it stays an idea: don't fill the gaps
+with plausible defaults and call the result theirs. (Adapted from
+galleonlabs/hypergrok-trading-desk, `desk-strategy-lab`, MIT.)
+
 ## Workflow
 
 1. Read the README "Results" table and `python -m maya.research failures`.
@@ -117,6 +143,27 @@ first for exactly this reason.
    off. Then dry-run, then minimum size (`MAYA_PERPS_DRY_RUN`,
    `MAYA_PERPS_MIN_SIZE`), and only then normal size. Keep every
    `RiskLimits` value untouched.
+
+## Once a strategy trades: review from the venue record
+
+Research assumed a fee, a slippage and a funding rate. Live trading charges
+the real ones. Review each closed trade from the exchange record (fills,
+order history, funding payments), not from the agent's logs. Grade it on
+two separate scores:
+
+- **Process**: did every stage happen in order? That means the risk gate
+  passed, there was one send, the stop rested at the venue for the whole
+  life of the position (any gap in minutes is a break), and the position
+  reconciled with the journal.
+- **Outcome**: the result in R and USD after fees and funding, with no
+  adjectives.
+
+Weekly, compare realised fees, slippage and funding with what the hypothesis
+assumed. If live costs run above the research costs, the research pass no
+longer applies at those costs: re-check it with a `custom` cost model as a
+new declared hypothesis before trading on. A good outcome with a broken
+process is luck; a bad outcome with a clean process is variance. (Adapted
+from galleonlabs/hypergrok-trading-desk, `desk-post-trade-review`, MIT.)
 
 ## How to talk about results
 
