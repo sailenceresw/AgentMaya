@@ -1198,6 +1198,17 @@ overrides that when the data or code has changed. No memory library is used
 for this (no mem0, no dspy); the registry is enough until something passes
 the holdout.
 
+The threshold counts the tests in *this* registry. On a machine that doesn't
+hold the full history (a cloud session, a new PC), pass `--prior-tests N`
+with the number of tests run elsewhere, e.g. `python -m maya.research run
+trend_voltarget_pit --prior-tests 17`. It sets a floor on the count, so it
+can only raise the bar, never lower it.
+
+Hypotheses can size their trades (`Sample.weight`, for example
+`trend_voltarget_pit` scaling each trade to a volatility target). The weight
+applies to the net return and the buy-and-hold hurdle, so fees, slippage and
+funding grow with position size. Unweighted hypotheses are unchanged.
+
 Cost presets (`maya/research/costs.py`):
 
 | Preset | Per side | Round trip | Fills |

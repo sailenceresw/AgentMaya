@@ -22,6 +22,9 @@ in safe **simulation mode by default**: no keys, no orders.
 > profit factor 0.38. Do not present the strategy as profitable, and do not
 > tune thresholds to make a backtest look better. New ideas must be measured
 > with `maya.backtest.sweep` (fees included) on data they were not chosen on.
+>
+> Any work on what the agent trades (setups, filters, sizing, exits,
+> "make it profitable") follows `.claude/skills/maya-strategy-research/`.
 
 ## Commands
 

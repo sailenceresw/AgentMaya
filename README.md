@@ -201,13 +201,21 @@ time of the test.
 | `funding_negative_long` (its long half, declared after the split) | 1,141 | +98.98 bps | +3.14 (2.91) | – | **fail**: only +36.5 bps beyond buy-and-hold, t 1.16 |
 | `trend_30d_hold_7d_pit` (point-in-time top 15, dead coins included, 2021-01 to 2026-11) | 4,256 | +88.79 bps | +3.66 (2.94) | – | **fail**: positive in 5 of 8 periods |
 | `funding_extreme_reversal_pit` (same coins) | 1,969 | −24.96 bps | −0.88 (2.96) | – | **fail** |
+| `trend_voltarget_pit` (the pit trend sized to a 40%/yr vol target, max 2×; declared before running) | 4,259 | +33.28 bps (gross +38.34) | +3.28 (2.99) | **−11.93 bps, t −0.21** (244 trades, −43.61 bps vs buy-and-hold) | **failed the holdout** (research had passed all five gates) |
 | `mtf_15s_trigger` | | | | | blocked: needs trade-level history |
 
 `kronos_small_15m` has no "needed" figure because it ran for about 36 hours.
 It took its threshold (2.24) when it started, before later tests raised the
 bar. The fail does not depend on that.
 
-**Nothing has passed.** Notes on the results:
+**Nothing has passed.** `trend_voltarget_pit` cleared all five research gates
+(t +3.28 vs 2.99, positive in 6 of 8 periods), then failed its one-shot
+holdout on the newest 120 days: −11.93 bps per trade after costs, gross
+−5.08, t −0.21, and −43.61 bps behind buy-and-hold. It is the second trend
+variant to pass research and fail the holdout, after
+`trend_30d_hold_7d_2020_2024`. The research pass came mostly from earlier
+periods (+164 bps in the first, near zero in the newest three), and the
+holdout continued that fade. Notes on the results:
 
 - **The 1m and 15m ideas lose about the round trip.** Gross is about 0 bps
   and net about −10 bps, so the fee is the whole result. On the 1m setups the

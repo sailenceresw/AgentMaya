@@ -78,6 +78,10 @@ def main(argv: list[str] | None = None, loader=fetch_historical_klines) -> int:
                    help="diagnose: combine per-coin runs (--symbols A then B ...) into one report")
     p.add_argument("--rerun", action="store_true",
                    help="test an id that already has a research row (adds another row)")
+    p.add_argument("--prior-tests", type=int, default=0, metavar="N",
+                   help="run: count at least N earlier tests when setting the threshold. "
+                        "Use it when this registry lacks tests recorded on another machine; "
+                        "it can only raise the bar, never lower it")
     a = p.parse_args(argv)
 
     if a.command == "list":
@@ -119,7 +123,7 @@ def main(argv: list[str] | None = None, loader=fetch_historical_klines) -> int:
     if a.command == "registry":
         rows = registry.rows()
         print(f"{len(rows)} rows; next research test needs |t| >= "
-              f"{corrected_threshold(registry.count_tests() + 1):.2f}")
+              f"{corrected_threshold(max(registry.count_tests(), a.prior_tests) + 1):.2f}")
         for r in rows:
             t = "  n/a" if r.t_stat is None else f"{r.t_stat:+.2f}"
             print(f"{r.id:<28}{r.kind:<9}{t:>7}  {'PASS' if r.passed_gate else 'FAIL'}  {r.reason}")
@@ -161,7 +165,10 @@ def main(argv: list[str] | None = None, loader=fetch_historical_klines) -> int:
     data = load_data(_symbols(a.symbols, hyp), a.timeframe or hyp.timeframe,
                      *_window(a, hyp), loader=loader)
     try:
-        rep = (run_research if a.command == "run" else run_holdout)(hyp, data, registry)
+        if a.command == "run":
+            rep = run_research(hyp, data, registry, prior_tests=a.prior_tests)
+        else:
+            rep = run_holdout(hyp, data, registry)
     except (HoldoutAlreadyUsed, PermissionError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 3
