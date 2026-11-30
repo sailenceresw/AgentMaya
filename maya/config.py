@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from enum import Enum
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -132,6 +133,13 @@ class Settings(BaseSettings):
     hl_account_address: str = Field(default="", validation_alias="HL_ACCOUNT_ADDRESS")
     # Seconds to wait for a resting limit entry before cancelling it.
     hl_entry_timeout_s: float = 20.0
+    # Testnet only. The testnet book is its own thin market: BTC there was
+    # measured 4 to 136 bps under the real price over six hours (Nov 2026).
+    # Signals come from real-market candles, so unscaled their entry, stop and
+    # target sit on the wrong side of the testnet price. With this on, order
+    # prices are scaled by testnet mid / real mid at entry. Never applied on
+    # mainnet, whatever this says.
+    hl_testnet_price_map: bool = True
 
     # -- Kronos forecast input (unmeasured, so off) -------------------------- #
     # One extra reading on the SignalObject, computed when a bar of
@@ -310,6 +318,16 @@ class Settings(BaseSettings):
     # A veto is a short yes/no judgement; low effort keeps it fast and cheap.
     llm_effort: str = "low"
 
+    # LangSmith tracing (maya.tracing). off | llm | graph.
+    #   llm   - trace only the LLM veto calls (a few a day).
+    #   graph - also trace every graph run: one trace per closed candle, about
+    #           1,440 a day on 1m. Meant for short debugging runs; it uses up a
+    #           free LangSmith plan's monthly trace allowance in days.
+    # Needs LANGSMITH_API_KEY. Scoped with langsmith.tracing_context, so a
+    # global LANGSMITH_TRACING env var does not switch it on by itself.
+    langsmith_trace: Literal["off", "llm", "graph"] = "off"
+    langsmith_project: str = "maya"
+
     log_level: str = "INFO"
 
     # -- Layer 7 monitoring API / dashboard --------------------------------- #
@@ -327,10 +345,39 @@ class Settings(BaseSettings):
     # the field being set by name in code and tests.
     api_token: str = ""
 
+    # -- Layer 7 Telegram bot ------------------------------------------------ #
+    # Off by default. It watches the agent (alerts on open/close/halt) and
+    # answers /status, /trades, /chart and /halt. Like the API, its only
+    # state-changing command moves the system to a safer state.
+    telegram_enabled: bool = False
+    # From @BotFather. A secret: anyone holding it can impersonate the bot.
+    # MAYA_TELEGRAM_BOT_TOKEN (no alias, so tests can set it by name).
+    telegram_bot_token: str = ""
+    # Comma-separated chat ids allowed to talk to the bot. Required: the bot
+    # refuses to start without it rather than answering anyone who finds it.
+    # Find yours with `python -m maya.check_telegram`.
+    telegram_chat_ids: str = ""
+    # How often the watcher compares the agent's state, seconds.
+    telegram_poll_s: float = 5.0
+    # Attach a chart (entry/SL/TP drawn) to the "position opened" alert.
+    telegram_chart_on_open: bool = True
+    # One message after 00:00 UTC with the previous day's trades and P&L.
+    telegram_daily_summary: bool = True
+
+    @property
+    def telegram_chat_id_list(self) -> list[int]:
+        return [int(x) for x in self.telegram_chat_ids.replace(" ", "").split(",") if x]
+
     # Credentials are read without the MAYA_ prefix.
     binance_api_key: str = Field(default="", validation_alias="BINANCE_API_KEY")
     binance_api_secret: str = Field(default="", validation_alias="BINANCE_API_SECRET")
     anthropic_api_key: str = Field(default="", validation_alias="ANTHROPIC_API_KEY")
+    langsmith_api_key: str = Field(default="", validation_alias="LANGSMITH_API_KEY")
+    # US cloud by default; EU accounts use https://eu.api.smith.langchain.com.
+    langsmith_endpoint: str = Field(default="https://api.smith.langchain.com",
+                                    validation_alias="LANGSMITH_ENDPOINT")
+    # Only needed for org-scoped keys that can see several workspaces.
+    langsmith_workspace_id: str = Field(default="", validation_alias="LANGSMITH_WORKSPACE_ID")
 
     @field_validator("leverage")
     @classmethod
