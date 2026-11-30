@@ -213,7 +213,7 @@ research gates (run 2026-11-30 on `data.binance.vision` daily dumps, all
 checksums verified). It has not faced the holdout, and a research pass is not
 evidence of profit: `trend_30d_hold_7d_2020_2024` also passed research and then
 lost −127.57 bps per trade on its holdout. Its sub-periods are uneven (+164,
-+42, +36, −24, +89, +4, −1, +13 bps; the newest four are weak), and it was
++42, +36, −24, +89, +4, −1, +13 bps; the newest three are near zero), and it was
 measured at Binance taker costs (10 bps), not the ~26–29 bps MetaMask route.
 Notes on the results:
 
