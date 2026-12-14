@@ -422,3 +422,58 @@ register(Hypothesis(
     cost="maker",
     timeframe="1h",
 ))
+
+
+# -- Hyperliquid venue (OHLCV from api.hyperliquid.xyz; HL fee presets) ------- #
+# Run with: python -m maya.research run <id> --source hyperliquid
+
+register(Hypothesis(
+    id="hl_ts_mom_ret168_1h_hold24_sdk",
+    description="HL 1h: sign of past 168h return, hold 24h; Hyperliquid SDK fees "
+                "(~6bps RT, no builder). Measured on HL candles.",
+    generate=lambda data: _alt.ts_mom_past_return(data, lookback=168, hold=24),
+    cost="hl_sdk",
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="hl_ts_mom_sma48_1h_hold24_sdk",
+    description="HL 1h: SMA(48) TS mom, hold 24h; Hyperliquid SDK fees (~6bps RT).",
+    generate=lambda data: _alt.ts_mom_sma(data, lookback=48, hold=24),
+    cost="hl_sdk",
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="hl_ts_mom_ret720_1h_hold168_sdk",
+    description="HL 1h: monthly TS mom (720/168) with Hyperliquid SDK fees. "
+                "Short HL history may starve trade count vs the Binance window.",
+    generate=lambda data: _alt.ts_mom_past_return(data, lookback=720, hold=168),
+    cost="hl_sdk",
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="hl_funding_carry_8h_sdk",
+    description="HL funding carry (fade payers, include payment), hold 8h; SDK fees.",
+    generate=lambda data: _alt.funding_carry(data, min_abs_rate=0.0, hold_bars=8),
+    cost="hl_sdk",
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="hl_donchian_breakout_48_1h_hold24_sdk",
+    description="HL Donchian 48 breakout, hold 24h; Hyperliquid SDK fees.",
+    generate=lambda data: _alt.donchian_breakout(data, channel=48, hold=24),
+    cost="hl_sdk",
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="hl_ts_mom_ret168_1h_hold24_mm",
+    description="Same as hl_ts_mom_ret168_1h_hold24_sdk but MetaMask builder path "
+                "(~26bps RT at the 10bps builder cap).",
+    generate=lambda data: _alt.ts_mom_past_return(data, lookback=168, hold=24),
+    cost="hl_mm",
+    timeframe="1h",
+))

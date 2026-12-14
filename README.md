@@ -205,12 +205,20 @@ run. A pass then has to hold on the newest 120 days, which are read once.
 | `kronos_small_15m` | | | | | not run (needs Kronos) |
 | `mtf_15s_trigger` | | | | | blocked: needs trade-level history |
 
-**Twenty-six research tests run; zero passes; holdout unused.** CVD scalping
-and short-horizon momentum lose to fees. Monthly TS momentum
+**Thirty-two research tests run; zero passes; holdout unused.** CVD scalping
+and short-horizon momentum lose to fees. Monthly TS momentum on Binance
 (`ts_mom_ret720_1h_hold168_maker`) has a positive point estimate (~+131 bps
-net, PF 1.51, 6/8 sub-periods) but **fails the Bonferroni t-gate** (+1.89 vs
-3.09). That is not a validated edge — do not trade it live. Funding on
-BTC/ETH/SOL is too small vs maker/taker costs.
+net) but **fails the Bonferroni t-gate**. Funding on BTC/ETH/SOL is too small
+vs costs.
+
+### Hyperliquid venue (`--source hyperliquid`)
+
+Research candles now load from `api.hyperliquid.xyz` (`candleSnapshot` /
+`fundingHistory`). Public retention is ~7 months of 1h bars (not 24 months).
+HL fee presets: `hl_sdk` ≈ 6 bps RT (no builder), `hl_mm` ≈ 26 bps RT (builder
+cap). Closest HL run: `hl_ts_mom_sma48_1h_hold24_sdk` **+29.4 bps net**, t
++2.11 — still FAIL. MetaMask builder fees wipe the same signal
+(`hl_ts_mom_ret168_1h_hold24_mm` −2.6 bps). No HL pass; holdout unused.
 
 What was added alongside the harness, all off by default unless noted:
 

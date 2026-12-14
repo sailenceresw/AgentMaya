@@ -19,9 +19,12 @@ from maya.research.costs import Sample, SampleList
 from maya.signals.oscillators import sma, true_range
 
 _DATA = Path(__file__).resolve().parents[2] / "data"
-# Same layout as ``maya.backtest.data_loader.funding_cache_path`` for the
-# default research window (2024-08-10 → 2026-08-09).
-_FUNDING_NAME = "funding_{symbol}_2024-08-10_2026-08-09.csv"
+# Binance dump window and Hyperliquid research window (see research CLI).
+_FUNDING_CANDIDATES = (
+    "funding_{symbol}_2024-08-10_2026-08-09.csv",
+    "hl_funding_{coin}_2026-05-20_2026-12-14.csv",
+    "hl_funding_{coin}_2024-08-10_2026-08-09.csv",
+)
 
 
 def _forward_return(candles: list[Candle], i: int, horizon: int) -> float | None:
@@ -253,12 +256,15 @@ def atr_compress_breakout(data: dict[str, list[Candle]], atr_len: int,
 
 
 def _load_funding(symbol: str) -> list[tuple[int, float]]:
-    path = _DATA / _FUNDING_NAME.format(symbol=symbol)
-    if not path.exists():
-        return []
-    with open(path, newline="") as f:
-        return [(int(r["funding_time"]), float(r["funding_rate"]))
-                for r in csv.DictReader(f)]
+    coin = symbol.upper().replace("USDT", "").replace("USD", "").replace("/", "")
+    for pattern in _FUNDING_CANDIDATES:
+        path = _DATA / pattern.format(symbol=symbol, coin=coin)
+        if not path.exists():
+            continue
+        with open(path, newline="") as f:
+            return [(int(r["funding_time"]), float(r["funding_rate"]))
+                    for r in csv.DictReader(f)]
+    return []
 
 
 def ts_mom_with_funding(data: dict[str, list[Candle]], lookback: int,
