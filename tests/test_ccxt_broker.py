@@ -10,16 +10,24 @@ from maya.strategy.models import TradeIntent
 class _Ex:
     def __init__(self, open_orders=(), fill_after_polls: int = 0,
                  partial_at_timeout: float | None = None,
-                 fail_stop: bool = False):
+                 fail_stop: bool = False,
+                 fail_cancel: bool = False,
+                 fail_fetch_after_partial: bool = False,
+                 cancel_succeeds_on_attempt: int | None = None):
         self.orders = []
         self.cancelled = []
+        self.cancel_attempts = 0
         self._open = list(open_orders)
         self._fill_after = fill_after_polls
         self._partial = partial_at_timeout
         self._fail_stop = fail_stop
+        self._fail_cancel = fail_cancel
+        self._fail_fetch_after_partial = fail_fetch_after_partial
+        self._cancel_succeeds_on = cancel_succeeds_on_attempt
         self._polls: dict[str, int] = {}
         self._n = 0
         self._amounts: dict[str, float] = {}
+        self._saw_partial = False
 
     def set_margin_mode(self, *a): pass
     def set_leverage(self, *a): pass
@@ -37,13 +45,21 @@ class _Ex:
     def fetch_order(self, oid, symbol):
         self._polls[oid] = self._polls.get(oid, 0) + 1
         amount = self._amounts.get(oid, 0.0)
+        # Once a partial was observed, further polls fail (including the
+        # post-cancel read that used to drop the known fill).
+        if self._fail_fetch_after_partial and self._saw_partial:
+            raise RuntimeError("fetch_order failed after partial")
         # After cancel, a partial is reported as canceled with its fill.
         if oid in self.cancelled and self._partial is not None:
             return {"id": oid, "status": "canceled", "filled": self._partial,
                     "amount": amount, "average": 100.0}
+        if oid in self.cancelled:
+            return {"id": oid, "status": "canceled", "filled": 0.0,
+                    "amount": amount, "average": 100.0}
         if self._polls[oid] > self._fill_after:
-            if self._partial is not None and oid not in self.cancelled:
+            if self._partial is not None:
                 # Still resting with a partial fill (timeout path).
+                self._saw_partial = True
                 return {"id": oid, "status": "open", "filled": self._partial,
                         "amount": amount, "average": 100.0}
             return {"id": oid, "status": "closed", "filled": amount,
@@ -54,6 +70,12 @@ class _Ex:
         return self._open
 
     def cancel_order(self, oid, symbol):
+        self.cancel_attempts += 1
+        if self._fail_cancel:
+            raise RuntimeError("cancel rejected")
+        if (self._cancel_succeeds_on is not None
+                and self.cancel_attempts < self._cancel_succeeds_on):
+            raise RuntimeError("cancel rejected")
         self.cancelled.append(oid)
 
 
@@ -141,6 +163,47 @@ def test_stop_failure_after_fill_flattens_the_position():
     assert "market" in types and b.last_fill is None
     market = next(o for o in ex.orders if o[0] == "market")
     assert market[1] == "sell" and market[2] == 0.5 and market[4].get("reduceOnly")
+
+
+def test_fetch_error_after_partial_flattens_known_fill():
+    """A fetch_order error after a partial used to leave filled=0 and cancel
+    the entry id instead of closing the contracts already open."""
+    ex = _Ex(fill_after_polls=0, partial_at_timeout=0.2,
+             fail_fetch_after_partial=True)
+    b = _broker(ex)
+    assert b.open_position(_intent(), 0.5, 5) is False
+    market = next(o for o in ex.orders if o[0] == "market")
+    assert market[1] == "sell" and market[2] == 0.2 and market[4].get("reduceOnly")
+    assert b.last_fill is None
+
+
+def test_cancel_retries_until_entry_is_terminal():
+    """A single failed cancel must not be treated as done — retry until dead."""
+    ex = _Ex(fill_after_polls=99, cancel_succeeds_on_attempt=3)
+    assert _broker(ex).open_position(_intent(), 0.5, 5) is False
+    assert ex.cancel_attempts == 3
+    assert ex.cancelled == ["o1"]
+    assert [o[0] for o in ex.orders] == ["limit"]
+
+
+def test_uncancellable_zero_fill_does_not_pretend_cancelled():
+    """Returning 0 after a failed cancel left a live limit that could fill
+    later with no stop and no local position."""
+    ex = _Ex(fill_after_polls=99, fail_cancel=True)
+    assert _broker(ex).open_position(_intent(), 0.5, 5) is False
+    assert ex.cancel_attempts == 5
+    assert not ex.cancelled
+    assert [o[0] for o in ex.orders] == ["limit"]
+
+
+def test_uncancellable_partial_flattens_known_fill():
+    """If the remainder cannot be cancelled, flatten the size already filled
+    rather than attach stops while more size can still trade."""
+    ex = _Ex(fill_after_polls=0, partial_at_timeout=0.2, fail_cancel=True)
+    b = _broker(ex)
+    assert b.open_position(_intent(), 0.5, 5) is False
+    market = next(o for o in ex.orders if o[0] == "market")
+    assert market[2] == 0.2 and b.last_fill is None
 
 
 def test_breakeven_stop_replacement_uses_the_same_valid_params():

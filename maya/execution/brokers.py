@@ -34,6 +34,15 @@ class Fill:
     size: float
 
 
+class _EntryStillLive(Exception):
+    """Entry limit is still open after cancel retries (known fill retained)."""
+
+    def __init__(self, order_id: str, filled: float) -> None:
+        super().__init__(order_id)
+        self.order_id = order_id
+        self.filled = filled
+
+
 class Broker(Protocol):
     def open_position(self, intent: TradeIntent, qty: float, leverage: int) -> bool: ...
     def close_position(self, pos: Position, price: float, reason: str) -> None: ...
@@ -73,7 +82,16 @@ class CCXTBroker:
     Partial fills at timeout keep the filled size (remainder cancelled). If
     the stop cannot be placed after a fill, the position is flattened at once
     — cancelling a filled entry does not close contracts.
+
+    Cancel after timeout must be confirmed terminal: a failed cancel that
+    returns early left a live limit that could fill later with no stop.
+    ``fetch_order`` errors keep the last known fill so a later exception
+    still flattens instead of only cancelling the entry id.
     """
+
+    _TERMINAL = frozenset({"closed", "filled", "canceled", "cancelled",
+                           "expired", "rejected"})
+    _CANCEL_ATTEMPTS = 5
 
     def __init__(self, settings: Settings,
                  sleep: Callable[[float], None] = time.sleep,
@@ -145,6 +163,16 @@ class CCXTBroker:
             logger.info("[{}] orders placed for {} {} (filled {:.5f})",
                         self.settings.mode.value.upper(), intent.direction, sym, filled)
             return True
+        except _EntryStillLive as live:
+            # Cancel never confirmed; flatten any known fill and refuse the trade.
+            filled = max(filled, live.filled)
+            logger.critical("[{}] entry {} still live after cancel retries "
+                            "(known fill {:.5f}); flattening and aborting",
+                            self.settings.mode.value.upper(), live.order_id, filled)
+            if filled > 0:
+                self._flatten(sym, close_side, filled)
+                self.last_fill = None
+            return False
         except Exception as exc:  # noqa: BLE001
             logger.error("order placement failed: {}", exc)
             if filled > 0:
@@ -161,36 +189,60 @@ class CCXTBroker:
     def _await_entry(self, symbol: str, order_id: str) -> float:
         """Wait for a complete fill, or cancel a resting remainder after timeout.
 
-        Returns the filled size. A partial that is still ``open`` at the
-        deadline is kept: the rest of the order is cancelled and the filled
-        contracts are what we protect. Returning 0 on a partial used to leave
-        those contracts on the venue with no stop.
+        Returns the filled size only once the order is terminal. A partial that
+        is still ``open`` at the deadline is kept: the rest is cancelled and
+        the filled contracts are what we protect. ``fetch_order`` errors keep
+        the last known fill so a later failure still flattens. A cancel that
+        never reaches a terminal status raises :class:`_EntryStillLive`.
         """
         deadline = self._clock() + self.settings.binance_entry_timeout_s
+        last_filled = 0.0
         while self._clock() < deadline:
-            order = self.ex.fetch_order(order_id, symbol)
-            filled, status = self._filled_status(order)
-            if status in ("closed", "filled"):
-                return filled
-            if status in ("canceled", "cancelled", "expired", "rejected"):
-                return filled
+            filled, status = self._poll_order(order_id, symbol, last_filled)
+            if filled is not None:
+                last_filled = filled
+                if status in self._TERMINAL:
+                    return filled
             self._sleep(0.5)
 
-        order = self.ex.fetch_order(order_id, symbol)
-        filled, status = self._filled_status(order)
-        if status in ("closed", "filled"):
-            return filled
-        if status in ("canceled", "cancelled", "expired", "rejected"):
-            return filled
-        # Still resting (possibly partial): cancel the remainder, then re-read
-        # so a fill that raced the cancel is not dropped.
+        return self._cancel_until_terminal(symbol, order_id, last_filled)
+
+    def _cancel_until_terminal(self, symbol: str, order_id: str,
+                               last_filled: float) -> float:
+        """Cancel a resting entry and do not return until it is terminal."""
+        for attempt in range(1, self._CANCEL_ATTEMPTS + 1):
+            filled, status = self._poll_order(order_id, symbol, last_filled)
+            if filled is not None:
+                last_filled = filled
+                if status in self._TERMINAL:
+                    return filled
+            try:
+                self.ex.cancel_order(order_id, symbol)
+            except Exception as cancel_exc:  # noqa: BLE001
+                logger.warning("cancel after timeout failed ({} attempt {}): {}",
+                               order_id, attempt, cancel_exc)
+            # Re-read so a fill that raced the cancel is not dropped, and so a
+            # failed cancel is not mistaken for a dead order.
+            filled, status = self._poll_order(order_id, symbol, last_filled)
+            if filled is not None:
+                last_filled = filled
+                if status in self._TERMINAL:
+                    return filled
+            self._sleep(0.5)
+
+        raise _EntryStillLive(order_id, last_filled)
+
+    def _poll_order(self, order_id: str, symbol: str,
+                    last_filled: float) -> tuple[float | None, str]:
+        """Read fill/status. On error keep ``last_filled`` and return None size."""
         try:
-            self.ex.cancel_order(order_id, symbol)
-        except Exception as cancel_exc:  # noqa: BLE001
-            logger.warning("cancel after timeout failed ({}): {}", order_id, cancel_exc)
-        order = self.ex.fetch_order(order_id, symbol)
-        filled, _ = self._filled_status(order)
-        return filled
+            order = self.ex.fetch_order(order_id, symbol)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("fetch_order during entry wait failed ({}): {}",
+                           order_id, exc)
+            return None, ""
+        filled, status = self._filled_status(order)
+        return max(filled, last_filled), status
 
     @staticmethod
     def _filled_status(order: dict) -> tuple[float, str]:
