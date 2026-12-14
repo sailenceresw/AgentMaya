@@ -330,6 +330,9 @@ class Settings(BaseSettings):
     # Credentials are read without the MAYA_ prefix.
     binance_api_key: str = Field(default="", validation_alias="BINANCE_API_KEY")
     binance_api_secret: str = Field(default="", validation_alias="BINANCE_API_SECRET")
+    # Seconds to wait for a Binance limit entry before cancelling it. Protective
+    # SL/TP are attached only after a fill (see CCXTBroker.open_position).
+    binance_entry_timeout_s: float = 20.0
     anthropic_api_key: str = Field(default="", validation_alias="ANTHROPIC_API_KEY")
 
     @field_validator("leverage")
