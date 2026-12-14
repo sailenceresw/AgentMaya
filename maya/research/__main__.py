@@ -28,6 +28,7 @@ from maya.data.hyperliquid import (
     hl_klines_cache_path,
     to_hl_coin,
 )
+from maya.research.daily_edges import panel_as_research_data
 from maya.research.harness import ResearchData, run_holdout, run_research
 from maya.research.hypotheses import CATALOG
 from maya.research.registry import HoldoutAlreadyUsed, HypothesisRegistry, make_lesson
@@ -42,6 +43,8 @@ def load_data(symbols: list[str], timeframe: str, start: str, end: str,
               loader=fetch_historical_klines, source: str = "binance") -> ResearchData:
     if source == "hyperliquid":
         return load_hl_data(symbols, timeframe, start, end)
+    if source == "robotwealth":
+        return load_robotwealth_data(start, end)
     base = get_settings()
     candles = {}
     for symbol in symbols:
@@ -50,6 +53,18 @@ def load_data(symbols: list[str], timeframe: str, start: str, end: str,
                       cache_path=klines_cache_path(symbol, timeframe, start, end))
         candles[symbol] = list(historical_candles(rows))
     return ResearchData(candles)
+
+
+def load_robotwealth_data(start: str, end: str) -> ResearchData:
+    """Daily Binance perp panel (Robot Wealth CSV under ``data/``)."""
+    start_ms, end_ms = _ms(start), _ms(end)
+    panel = panel_as_research_data()
+    clipped = {
+        s: [c for c in cs if start_ms <= c.timestamp <= end_ms]
+        for s, cs in panel.items()
+    }
+    clipped = {s: cs for s, cs in clipped.items() if cs}
+    return ResearchData(clipped)
 
 
 def load_hl_data(symbols: list[str], timeframe: str, start: str, end: str) -> ResearchData:
@@ -74,8 +89,9 @@ def main(argv: list[str] | None = None, loader=fetch_historical_klines) -> int:
     p.add_argument("--symbols", default="BTCUSDT,ETHUSDT,SOLUSDT")
     p.add_argument("--timeframe", default=None,
                    help="bar size; defaults to the one the hypothesis declares")
-    p.add_argument("--source", choices=("binance", "hyperliquid"), default="binance",
-                   help="candle venue; hyperliquid uses api.hyperliquid.xyz info")
+    p.add_argument("--source", choices=("binance", "hyperliquid", "robotwealth"),
+                   default="binance",
+                   help="binance klines, hyperliquid info API, or Robot Wealth daily panel")
     p.add_argument("--start", default="2024-08-10")
     p.add_argument("--end", default="2026-08-09")
     p.add_argument("--db", default="maya_journal.db")
@@ -138,6 +154,10 @@ def main(argv: list[str] | None = None, loader=fetch_historical_klines) -> int:
         start, end = "2026-05-20", "2026-12-14"
         print(f"note: hyperliquid source defaults to {start} → {end} "
               "(public candleSnapshot retention)")
+    if a.source == "robotwealth" and a.start == "2024-08-10" and a.end == "2026-08-09":
+        start, end = "2019-09-11", "2024-02-13"
+        print(f"note: robotwealth source defaults to {start} → {end} "
+              "(Binance perp daily panel)")
     data = load_data([s.strip() for s in a.symbols.split(",") if s.strip()],
                      a.timeframe or hyp.timeframe, start, end, loader=loader,
                      source=a.source)

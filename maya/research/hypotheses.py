@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from maya.data.models import Candle
 from maya.research import alt_edges as _alt
+from maya.research import daily_edges as _daily
 from maya.research.costs import Sample, SampleList
 from maya.research.harness import Hypothesis
 from maya.signals.indicators import delta_for
@@ -476,4 +477,38 @@ register(Hypothesis(
     generate=lambda data: _alt.ts_mom_past_return(data, lookback=168, hold=24),
     cost="hl_mm",
     timeframe="1h",
+))
+
+
+# -- Daily / weekly (literature: Treo, Robot Wealth; Binance perp panel) ------ #
+
+register(Hypothesis(
+    id="xs_funding_rank_weekly_taker",
+    description="Weekly cross-sectional funding rank: long 10 lowest-funding / short 10 "
+                "highest among liquid Binance perps; hold 7d; include funding PnL; taker.",
+    generate=lambda data: _daily.xs_funding_rank_weekly(data, top_n=10, hold_days=7),
+    timeframe="1d",
+))
+
+register(Hypothesis(
+    id="btc_trend_mom_daily_taker",
+    description="Long BTC only when close>SMA(100) and 10d mom>0; hold 5d; funding "
+                "included; flat otherwise. Treo-style market filter on one coin.",
+    generate=lambda data: _daily.btc_trend_mom_daily(data, sma_len=100, mom_len=10, hold=5),
+    timeframe="1d",
+))
+
+register(Hypothesis(
+    id="breakout_20d_daily_taker",
+    description="20-day Donchian breakout on BTC/ETH/SOL daily; hold 5d; funding included.",
+    generate=lambda data: _daily.breakout_20d_daily(data, lookback=20, hold=5),
+    timeframe="1d",
+))
+
+register(Hypothesis(
+    id="spot_perp_funding_carry",
+    description="Classic cash-and-carry: long spot + short perp to collect funding.",
+    generate=lambda data: [],
+    timeframe="1d",
+    blocked="needs spot inventory and basis margin; Maya is perps-only today",
 ))

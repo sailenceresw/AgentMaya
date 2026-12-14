@@ -220,6 +220,26 @@ cap). Closest HL run: `hl_ts_mom_sma48_1h_hold24_sdk` **+29.4 bps net**, t
 +2.11 — still FAIL. MetaMask builder fees wipe the same signal
 (`hl_ts_mom_ret168_1h_hold24_mm` −2.6 bps). No HL pass; holdout unused.
 
+### Daily / weekly literature edges (`--source robotwealth`)
+
+Robot Wealth Binance USD-M **daily** panel (2019-09 → 2024-02, 264 perps).
+External surveys (e.g. Treo: 0/114 minute and 0/900 hour settings passed after
+fees) say only slow multi-coin / funding approaches survive. Measured here:
+
+| Hypothesis | Trades | Net | t | Sign | Result |
+|---|---:|---:|---:|---:|---|
+| `xs_funding_rank_weekly_taker` | 191 | +2.7 bps | +0.09 | 5/8 | FAIL |
+| `btc_trend_mom_daily_taker` | 120 | +142 bps | +1.81 | 4/8 | FAIL |
+| `breakout_20d_daily_taker` | 226 | **+190 bps** | +1.77 | **6/8** | FAIL (t-gate) |
+| `spot_perp_funding_carry` | — | — | — | — | blocked (needs spot) |
+
+**Thirty-five research tests; zero passes; holdout unused.** Best point
+estimate is daily Donchian breakout, still below the Bonferroni t threshold
+(~3.2 after this many tests). There is **no 2010 price history in this repo**
+(crypto perps begin ~2019); `tools/sim_results.json` is a Monte Carlo of
+assumed win rates, not Hyperliquid testnet fills. README still records the
+HL SDK path as **not run against the venue**.
+
 What was added alongside the harness, all off by default unless noted:
 
 - Risk rules for a small account: 3% risk per trade, 10 trades a day, 10%
