@@ -125,6 +125,13 @@ def _startup_reconciliation(settings: Settings) -> float:
                 settings.symbol, report.open_positions, report.open_orders,
             )
             sys.exit(2)
+        # Live trades the venue's balance, never the config default: an empty
+        # or unreadable account used to fall through to start_equity ($1000)
+        # and pass the minimum-equity guard. Report it as 0 so the guard sees it.
+        if settings.mode is RunMode.LIVE and not (report.usdt_balance or 0) > 0:
+            logger.warning("Live venue balance is {}; treating equity as $0.",
+                           report.usdt_balance)
+            return 0.0
         if report.usdt_balance is not None and report.usdt_balance > 0:
             logger.info("Seeding equity from exchange balance: ${:.2f} "
                         "(config default was ${:.2f})",

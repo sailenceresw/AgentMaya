@@ -47,3 +47,21 @@ def test_live_refuses_an_account_too_small_for_fees():
 @pytest.mark.parametrize("mode", [RunMode.SIM, RunMode.PAPER])
 def test_small_accounts_may_still_practise(mode):
     _guard_min_live_equity(Settings(mode=mode), 10.0)
+
+
+@pytest.mark.parametrize("balance", [0.0, None])
+def test_empty_live_account_is_refused_not_seeded_from_config(monkeypatch, balance):
+    """Regression (PR #39 review): a $0 or unreadable live balance fell back to
+    start_equity ($1000), so the minimum-equity guard let it trade."""
+    import maya.check_connection as check
+    from maya.check_connection import ConnectionReport
+    from maya.run import _startup_reconciliation
+
+    monkeypatch.setattr(check, "run_diagnostics", lambda s: ConnectionReport(
+        ok=True, mode="live", symbol="BTCUSDT", usdt_balance=balance))
+    live = Settings(mode=RunMode.LIVE, live_confirm="I_UNDERSTAND_THE_RISK",
+                    binance_api_key="k", binance_api_secret="s", start_equity=1000)
+    equity = _startup_reconciliation(live)
+    assert equity == 0.0
+    with pytest.raises(SystemExit):
+        _guard_min_live_equity(live, equity)
