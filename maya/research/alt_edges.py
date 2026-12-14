@@ -19,12 +19,21 @@ from maya.research.costs import Sample, SampleList
 from maya.signals.oscillators import sma, true_range
 
 _DATA = Path(__file__).resolve().parents[2] / "data"
-# Binance dump window and Hyperliquid research window (see research CLI).
-_FUNDING_CANDIDATES = (
-    "funding_{symbol}_2024-08-10_2026-08-09.csv",
-    "hl_funding_{coin}_2026-05-20_2026-12-14.csv",
-    "hl_funding_{coin}_2024-08-10_2026-08-09.csv",
-)
+
+# Set by the research CLI before ``generate`` so funding files match the
+# candle venue and ``--start``/``--end`` window (not a hardcoded path list).
+_FUNDING_CTX: dict[str, str] = {
+    "venue": "binance",
+    "start": "2024-08-10",
+    "end": "2026-08-09",
+}
+
+
+def configure_funding(*, venue: str, start: str, end: str) -> None:
+    """Bind funding CSV lookup to the candle source about to be tested."""
+    _FUNDING_CTX["venue"] = venue
+    _FUNDING_CTX["start"] = start
+    _FUNDING_CTX["end"] = end
 
 
 def _forward_return(candles: list[Candle], i: int, horizon: int) -> float | None:
@@ -256,15 +265,19 @@ def atr_compress_breakout(data: dict[str, list[Candle]], atr_len: int,
 
 
 def _load_funding(symbol: str) -> list[tuple[int, float]]:
-    coin = symbol.upper().replace("USDT", "").replace("USD", "").replace("/", "")
-    for pattern in _FUNDING_CANDIDATES:
-        path = _DATA / pattern.format(symbol=symbol, coin=coin)
-        if not path.exists():
-            continue
-        with open(path, newline="") as f:
-            return [(int(r["funding_time"]), float(r["funding_rate"]))
-                    for r in csv.DictReader(f)]
-    return []
+    coin = symbol.upper().replace("USDT", "").replace("USDC", "").replace("USD", "")
+    coin = coin.replace("/", "")
+    venue = _FUNDING_CTX["venue"]
+    start, end = _FUNDING_CTX["start"], _FUNDING_CTX["end"]
+    if venue == "hyperliquid":
+        path = _DATA / f"hl_funding_{coin}_{start}_{end}.csv"
+    else:
+        path = _DATA / f"funding_{symbol}_{start}_{end}.csv"
+    if not path.exists():
+        return []
+    with open(path, newline="") as f:
+        return [(int(r["funding_time"]), float(r["funding_rate"]))
+                for r in csv.DictReader(f)]
 
 
 def ts_mom_with_funding(data: dict[str, list[Candle]], lookback: int,
@@ -311,11 +324,16 @@ def ts_mom_with_funding(data: dict[str, list[Candle]], lookback: int,
 
 def funding_carry(data: dict[str, list[Candle]], min_abs_rate: float,
                   hold_bars: int) -> list[Sample]:
-    """Fade funding payers and include the funding payment in gross return.
+    """Fade funding payers; non-overlapping holds; accrue later settlements.
 
-    At each settled funding with ``|rate| >= min_abs_rate``, enter at the first
-    candle at or after the funding time: short if rate > 0 (collect from longs),
-    long if rate < 0. Gross = signed close-to-close return + |rate| received.
+    Signal: at a settled funding with ``|rate| >= min_abs_rate``, enter on the
+    first candle at or after that time (short if rate > 0, long if rate < 0).
+    The triggering settlement is *not* credited — the position opens after it.
+    Gross = signed close-to-close over ``hold_bars`` plus the sum of funding
+    rates settled strictly after entry and at or before exit (sign-aligned so
+    the fading side receives positive rates). Samples do not overlap: the next
+    entry is only considered after the previous hold ends. That matters on
+    Hyperliquid, where funding is hourly.
     """
     out = SampleList()
     missing = []
@@ -324,21 +342,27 @@ def funding_carry(data: dict[str, list[Candle]], min_abs_rate: float,
         if not rows:
             missing.append(symbol)
             continue
-        # candle timestamps ascending
         ts = [c.timestamp for c in candles]
+        next_i = 0
         for funding_time, rate in rows:
             if abs(rate) < min_abs_rate or rate == 0:
                 continue
-            # First bar we can act on after the rate is known.
             i = _first_at_or_after(ts, funding_time)
-            if i is None or i + hold_bars >= len(candles):
+            if i is None or i < next_i or i + hold_bars >= len(candles):
                 continue
             fwd = _forward_return(candles, i, hold_bars)
             if fwd is None:
                 continue
-            # Positive rate: shorts receive. Negative rate: longs receive.
-            signed_px = -fwd if rate > 0 else fwd
-            out.append(Sample(candles[i].timestamp, signed_px + abs(rate)))
+            entry_ts = candles[i].timestamp
+            exit_ts = candles[i + hold_bars].timestamp
+            # Settlements after we are in, through the exit bar.
+            accrued = sum(r for t, r in rows if entry_ts < t <= exit_ts)
+            # Positive accrued funding pays longs / pays us when short.
+            short = rate > 0
+            signed_px = -fwd if short else fwd
+            fund_pnl = accrued if short else -accrued
+            out.append(Sample(entry_ts, signed_px + fund_pnl))
+            next_i = i + hold_bars
     if missing:
         out.notes.append(f"missing funding files for {', '.join(missing)}")
     return out

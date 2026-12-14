@@ -1,6 +1,8 @@
 """Regression pins for alternative-edge generators (no lookahead)."""
 from __future__ import annotations
 
+import pytest
+
 from maya.data.models import Candle
 from maya.research import alt_edges
 
@@ -35,10 +37,45 @@ def test_ts_mom_sma_long_on_uptrend():
 
 def test_funding_carry_includes_payment_and_skips_missing_files(tmp_path, monkeypatch):
     monkeypatch.setattr(alt_edges, "_DATA", tmp_path)
+    alt_edges.configure_funding(venue="binance", start="2024-08-10", end="2026-08-09")
     candles = _ramp(20)
     samples = alt_edges.funding_carry({"BTCUSDT": candles}, min_abs_rate=0.0, hold_bars=8)
     assert samples == []
     assert samples.notes and "missing funding" in samples.notes[0]
+
+
+def test_load_funding_uses_configured_venue_and_window(tmp_path, monkeypatch):
+    """HL carry must not silently read a Binance funding CSV."""
+    monkeypatch.setattr(alt_edges, "_DATA", tmp_path)
+    start, end = "2026-05-20", "2026-12-14"
+    (tmp_path / f"funding_BTCUSDT_{start}_{end}.csv").write_text(
+        "funding_time,funding_rate\n0,0.001\n")
+    (tmp_path / f"hl_funding_BTC_{start}_{end}.csv").write_text(
+        "funding_time,funding_rate\n3600000,0.002\n")
+    alt_edges.configure_funding(venue="hyperliquid", start=start, end=end)
+    rows = alt_edges._load_funding("BTCUSDT")
+    assert rows == [(3_600_000, 0.002)]
+    alt_edges.configure_funding(venue="binance", start=start, end=end)
+    assert alt_edges._load_funding("BTCUSDT") == [(0, 0.001)]
+
+
+def test_funding_carry_non_overlap_and_no_pre_entry_credit(tmp_path, monkeypatch):
+    """Hourly HL funding must not spawn overlapping holds or credit the trigger."""
+    monkeypatch.setattr(alt_edges, "_DATA", tmp_path)
+    alt_edges.configure_funding(venue="hyperliquid", start="2026-05-20", end="2026-12-14")
+    candles = _ramp(40, start=100.0, step=0.0)  # flat price → px PnL 0
+    # Trigger at t=0; next settlements every hour. Hold 8 bars.
+    lines = ["funding_time,funding_rate"]
+    for i in range(0, 24):
+        lines.append(f"{i * 3_600_000},0.001")
+    (tmp_path / "hl_funding_BTC_2026-05-20_2026-12-14.csv").write_text("\n".join(lines) + "\n")
+    samples = alt_edges.funding_carry({"BTCUSDT": candles}, min_abs_rate=0.0, hold_bars=8)
+    # Hourly triggers inside a hold are skipped; non-overlapping entries at 0/8/16.
+    assert [s.timestamp for s in samples] == [0, 28_800_000, 57_600_000]
+    # Trigger settlement itself is not credited — only later rates in the hold.
+    assert samples[0].gross_return == pytest.approx(0.008)  # 8 × 0.001 after entry
+    assert samples[1].gross_return == pytest.approx(0.008)
+    assert samples[2].gross_return == pytest.approx(0.007)  # only 7 later rows left
 
 
 def test_donchian_scans_every_bar_not_every_hold():

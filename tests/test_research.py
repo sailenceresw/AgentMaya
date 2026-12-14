@@ -214,6 +214,14 @@ def test_cli_unknown_hypothesis_and_list(capsys):
     assert "cvd_follow_baseline" in capsys.readouterr().out
 
 
+def test_cli_refuses_wrong_source_for_venue_bound_hypothesis(tmp_path, capsys):
+    """Daily/HL hyps must not run on the default Binance kline source."""
+    code = cli.main(["run", "breakout_20d_daily_taker", "--source", "binance",
+                     "--db", str(tmp_path / "j.db")])
+    err = capsys.readouterr().err
+    assert code == 2 and "requires --source robotwealth" in err
+
+
 def test_cli_holdout_refused_without_a_pass(tmp_path, capsys):
     loader = lambda settings, start, end, cache_path=None: _rows()  # noqa: E731
     code = cli.main(["holdout", "cvd_follow_baseline", "--symbols", "BTCUSDT",

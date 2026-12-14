@@ -104,9 +104,14 @@ def _months_covering(start: str, end: str) -> list[str]:
 
 
 def import_funding_vision(symbol: str, start: str, end: str) -> list[tuple[int, float]]:
-    """Pull monthly fundingRate zips from data.binance.vision for ``symbol``."""
+    """Pull monthly fundingRate zips from data.binance.vision for ``symbol``.
+
+    Every calendar month touched by ``start``..``end`` must download. A timeout
+    or missing zip raises — partial histories are not written as if complete.
+    """
     start_ms, end_ms = _ms(start), _ms(end)
     rows: list[tuple[int, float]] = []
+    missing: list[str] = []
     for month in _months_covering(start, end):
         url = (f"https://data.binance.vision/data/futures/um/monthly/fundingRate/"
                f"{symbol}/{symbol}-fundingRate-{month}.zip")
@@ -114,7 +119,8 @@ def import_funding_vision(symbol: str, start: str, end: str) -> list[tuple[int, 
             with urllib.request.urlopen(url, timeout=60) as resp:
                 raw = resp.read()
         except Exception as exc:  # noqa: BLE001
-            logger.warning("skip {} {}: {}", symbol, month, exc)
+            logger.warning("funding vision {} {}: {}", symbol, month, exc)
+            missing.append(month)
             continue
         with zipfile.ZipFile(io.BytesIO(raw)) as zf:
             with zf.open(zf.namelist()[0]) as fh:
@@ -126,6 +132,10 @@ def import_funding_vision(symbol: str, start: str, end: str) -> list[tuple[int, 
                                  or rec["lastFundingRate"])
                     if start_ms <= ts <= end_ms:
                         rows.append((ts, rate))
+    if missing:
+        raise RuntimeError(
+            f"{symbol}: incomplete funding vision import; missing months "
+            f"{', '.join(missing)}. Narrow --end or retry; refusing a partial cache.")
     rows.sort()
     dedup: list[tuple[int, float]] = []
     seen: set[int] = set()
@@ -161,7 +171,12 @@ def main(argv: list[str] | None = None) -> None:
     if a.import_funding_vision:
         failed = 0
         for symbol in symbols:
-            rows = import_funding_vision(symbol, a.start, a.end)
+            try:
+                rows = import_funding_vision(symbol, a.start, a.end)
+            except RuntimeError as exc:
+                failed += 1
+                logger.error("{}", exc)
+                continue
             out = funding_cache_path(symbol, a.start, a.end)
             if not rows:
                 failed += 1

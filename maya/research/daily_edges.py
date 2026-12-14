@@ -60,13 +60,54 @@ def _idx(candles: list[Candle]) -> dict[int, int]:
     return {c.timestamp: i for i, c in enumerate(candles)}
 
 
+def _trailing_avg_volume(candles: list[Candle], i: int, lookback: int = 30) -> float | None:
+    """Mean dollar volume over ``lookback`` bars ending at ``i`` (inclusive)."""
+    start = max(0, i - lookback + 1)
+    window = candles[start: i + 1]
+    if len(window) < max(5, lookback // 2):
+        return None
+    return sum(c.volume for c in window) / len(window)
+
+
+def _liquid_book(panel: dict[str, list[Candle]], book: dict[str, Candle],
+                 t0: int, *, drop_bottom_frac: float = 0.20
+                 ) -> dict[str, Candle]:
+    """Drop the least-liquid names by trailing 30d dollar volume.
+
+    Matches the Robot Wealth / Treo practice of ranking only among liquid
+    perps: remove the bottom ``drop_bottom_frac`` by trailing volume before
+    funding ranks are taken.
+    """
+    vols: list[tuple[str, float]] = []
+    for sym in book:
+        candles = panel.get(sym)
+        if not candles:
+            continue
+        ix = _idx(candles)
+        if t0 not in ix:
+            continue
+        avg = _trailing_avg_volume(candles, ix[t0])
+        if avg is None:
+            continue
+        vols.append((sym, avg))
+    if len(vols) < 2:
+        return {}
+    vols.sort(key=lambda kv: kv[1])
+    cut = int(len(vols) * drop_bottom_frac)
+    kept = {sym for sym, _ in vols[cut:]}
+    return {sym: book[sym] for sym in kept if sym in book}
+
+
 def xs_funding_rank_weekly(data: dict[str, list[Candle]] | None = None,
                            top_n: int = 10, hold_days: int = 7,
                            min_names: int = 20) -> list[Sample]:
     """Each week: long the ``top_n`` lowest-funding names, short the ``top_n`` highest.
 
     Gross return is the equal-weight average of long and short legs over
-    ``hold_days``, including funding PnL (long pays when rate > 0).
+    ``hold_days``, including funding PnL (long pays when rate > 0). The book
+    is screened for liquidity (bottom 20% by 30d dollar volume removed) before
+    ranking. A selected name missing the exit day is marked to its last
+    available close at or before exit — not dropped from the average.
     """
     panel = data if data is not None else load_daily_panel()
     # Align on calendar days present for enough names.
@@ -83,7 +124,10 @@ def xs_funding_rank_weekly(data: dict[str, list[Candle]] | None = None,
     while pos + hold_days < len(days):
         t0 = days[pos]
         t1 = days[pos + hold_days]
-        book = by_day[t0]
+        book = _liquid_book(panel, by_day[t0], t0)
+        if len(book) < min_names:
+            pos += hold_days
+            continue
         # Rank by that day's funding (stored in taker_buy_volume).
         ranked = sorted(book.items(), key=lambda kv: float(kv[1].taker_buy_volume or 0.0))
         if len(ranked) < 2 * top_n:
@@ -108,9 +152,20 @@ def xs_funding_rank_weekly(data: dict[str, list[Candle]] | None = None,
 
 def _leg_return(candles: list[Candle], t0: int, t1: int, *, long: bool) -> float | None:
     ix = _idx(candles)
-    if t0 not in ix or t1 not in ix:
+    if t0 not in ix:
         return None
-    i0, i1 = ix[t0], ix[t1]
+    i0 = ix[t0]
+    if t1 in ix:
+        i1 = ix[t1]
+    else:
+        # Delist / missing exit day: mark to last close at or before t1.
+        i1 = None
+        for j in range(len(candles) - 1, i0, -1):
+            if candles[j].timestamp <= t1:
+                i1 = j
+                break
+        if i1 is None:
+            return None
     if candles[i0].close <= 0:
         return None
     px = candles[i1].close / candles[i0].close - 1.0

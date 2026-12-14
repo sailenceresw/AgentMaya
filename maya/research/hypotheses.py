@@ -435,6 +435,7 @@ register(Hypothesis(
     generate=lambda data: _alt.ts_mom_past_return(data, lookback=168, hold=24),
     cost="hl_sdk",
     timeframe="1h",
+    required_source="hyperliquid",
 ))
 
 register(Hypothesis(
@@ -443,6 +444,7 @@ register(Hypothesis(
     generate=lambda data: _alt.ts_mom_sma(data, lookback=48, hold=24),
     cost="hl_sdk",
     timeframe="1h",
+    required_source="hyperliquid",
 ))
 
 register(Hypothesis(
@@ -452,14 +454,17 @@ register(Hypothesis(
     generate=lambda data: _alt.ts_mom_past_return(data, lookback=720, hold=168),
     cost="hl_sdk",
     timeframe="1h",
+    required_source="hyperliquid",
 ))
 
 register(Hypothesis(
     id="hl_funding_carry_8h_sdk",
-    description="HL funding carry (fade payers, include payment), hold 8h; SDK fees.",
+    description="HL funding carry (fade payers; non-overlapping 8h holds; accrue "
+                "settlements after entry); SDK fees.",
     generate=lambda data: _alt.funding_carry(data, min_abs_rate=0.0, hold_bars=8),
     cost="hl_sdk",
     timeframe="1h",
+    required_source="hyperliquid",
 ))
 
 register(Hypothesis(
@@ -468,6 +473,7 @@ register(Hypothesis(
     generate=lambda data: _alt.donchian_breakout(data, channel=48, hold=24),
     cost="hl_sdk",
     timeframe="1h",
+    required_source="hyperliquid",
 ))
 
 register(Hypothesis(
@@ -477,6 +483,7 @@ register(Hypothesis(
     generate=lambda data: _alt.ts_mom_past_return(data, lookback=168, hold=24),
     cost="hl_mm",
     timeframe="1h",
+    required_source="hyperliquid",
 ))
 
 
@@ -485,9 +492,11 @@ register(Hypothesis(
 register(Hypothesis(
     id="xs_funding_rank_weekly_taker",
     description="Weekly cross-sectional funding rank: long 10 lowest-funding / short 10 "
-                "highest among liquid Binance perps; hold 7d; include funding PnL; taker.",
+                "highest among liquid Binance perps (bottom 20% by 30d $ volume dropped); "
+                "hold 7d; include funding PnL; taker.",
     generate=lambda data: _daily.xs_funding_rank_weekly(data, top_n=10, hold_days=7),
     timeframe="1d",
+    required_source="robotwealth",
 ))
 
 register(Hypothesis(
@@ -496,6 +505,7 @@ register(Hypothesis(
                 "included; flat otherwise. Treo-style market filter on one coin.",
     generate=lambda data: _daily.btc_trend_mom_daily(data, sma_len=100, mom_len=10, hold=5),
     timeframe="1d",
+    required_source="robotwealth",
 ))
 
 register(Hypothesis(
@@ -503,6 +513,7 @@ register(Hypothesis(
     description="20-day Donchian breakout on BTC/ETH/SOL daily; hold 5d; funding included.",
     generate=lambda data: _daily.breakout_20d_daily(data, lookback=20, hold=5),
     timeframe="1d",
+    required_source="robotwealth",
 ))
 
 register(Hypothesis(
@@ -510,5 +521,6 @@ register(Hypothesis(
     description="Classic cash-and-carry: long spot + short perp to collect funding.",
     generate=lambda data: [],
     timeframe="1d",
+    required_source="robotwealth",
     blocked="needs spot inventory and basis margin; Maya is perps-only today",
 ))
