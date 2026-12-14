@@ -11,7 +11,7 @@ import time
 
 from loguru import logger
 
-from maya.config import RunMode, Settings, get_settings
+from maya.config import RiskLimits, RunMode, Settings, get_settings
 from maya.data.ingestion import build_feed
 from maya.graph import build_graph
 from maya.journal.store import TradeJournal
@@ -53,6 +53,15 @@ def _guard_live(settings: Settings) -> None:
         return
     if settings.uses_real_orders and not (settings.binance_api_key and settings.binance_api_secret):
         logger.critical("Mode {} needs BINANCE_API_KEY/SECRET. Aborting.", settings.mode.value)
+        sys.exit(2)
+
+
+def _guard_min_live_equity(settings: Settings, equity: float) -> None:
+    """Refuse real money on an account too small to pay its own fees."""
+    if settings.mode is RunMode.LIVE and equity < RiskLimits.MIN_LIVE_EQUITY_USDT:
+        logger.critical("Live equity ${:.2f} is under the ${:.0f} minimum: fees would "
+                        "take most of each trade's risk. Refusing to trade real money.",
+                        equity, RiskLimits.MIN_LIVE_EQUITY_USDT)
         sys.exit(2)
 
 
@@ -176,6 +185,7 @@ def main() -> None:
         logger.warning("Running in {} mode.", settings.mode.value)
 
     equity = _startup_reconciliation(settings)
+    _guard_min_live_equity(settings, equity)
     now_ts = int(time.time() * 1000)
 
     journal = TradeJournal()

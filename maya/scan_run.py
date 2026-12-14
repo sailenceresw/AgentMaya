@@ -111,6 +111,7 @@ def main() -> None:
     from maya.run import (
         _configure_logging,
         _guard_live,
+        _guard_min_live_equity,
         _report_scan,
         _start_api,
         _startup_reconciliation,
@@ -124,6 +125,7 @@ def main() -> None:
         sys.exit(2)
     _guard_live(settings)
     equity = _startup_reconciliation(settings)
+    _guard_min_live_equity(settings, equity)
     now_ts = int(time.time() * 1000)
 
     journal = TradeJournal()
