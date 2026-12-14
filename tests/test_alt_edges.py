@@ -78,6 +78,29 @@ def test_funding_carry_non_overlap_and_no_pre_entry_credit(tmp_path, monkeypatch
     assert samples[2].gross_return == pytest.approx(0.007)  # only 7 later rows left
 
 
+def test_funding_carry_floors_settlements_a_few_ms_after_the_hour(tmp_path, monkeypatch):
+    """HL fundingTime often lands just after the bar open; must not skip the bar."""
+    monkeypatch.setattr(alt_edges, "_DATA", tmp_path)
+    alt_edges.configure_funding(venue="hyperliquid", start="2026-05-20", end="2026-12-14")
+    candles = _ramp(20, start=100.0, step=0.0)
+    # Settlement 5ms after bar 0 open — raw compare would enter at bar 1.
+    (tmp_path / "hl_funding_BTC_2026-05-20_2026-12-14.csv").write_text(
+        "funding_time,funding_rate\n"
+        "5,0.001\n"
+        "3600005,0.001\n"
+        "7200005,0.001\n"
+        "10800005,0.001\n"
+        "14400005,0.001\n"
+        "18000005,0.001\n"
+        "21600005,0.001\n"
+        "25200005,0.001\n"
+        "28800005,0.001\n")
+    samples = alt_edges.funding_carry({"BTCUSDT": candles}, min_abs_rate=0.0, hold_bars=8)
+    assert samples and samples[0].timestamp == 0
+    # Trigger at floor(5)=0 not credited; eight later floored hours accrue.
+    assert samples[0].gross_return == pytest.approx(0.008)
+
+
 def test_donchian_scans_every_bar_not_every_hold():
     """Stepping by hold skipped most breakouts; cooldown must follow an entry."""
     candles = _ramp(100, start=100, step=0.0)

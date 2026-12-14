@@ -322,6 +322,24 @@ def ts_mom_with_funding(data: dict[str, list[Candle]], lookback: int,
     return out
 
 
+def _bar_ms(candles: list[Candle]) -> int:
+    """Infer bar width from the first gap; fall back to 1h."""
+    if len(candles) >= 2:
+        gap = candles[1].timestamp - candles[0].timestamp
+        if gap > 0:
+            return gap
+    return 3_600_000
+
+
+def _floor_to_bar(t: int, bar_ms: int) -> int:
+    """Map a settlement a few ms after the hour onto that bar's open time.
+
+    HL (and some Binance) ``fundingTime`` values land slightly after the
+    boundary; comparing them raw against candle opens skips a bar or mis-accrues.
+    """
+    return (t // bar_ms) * bar_ms
+
+
 def funding_carry(data: dict[str, list[Candle]], min_abs_rate: float,
                   hold_bars: int) -> list[Sample]:
     """Fade funding payers; non-overlapping holds; accrue later settlements.
@@ -334,6 +352,9 @@ def funding_carry(data: dict[str, list[Candle]], min_abs_rate: float,
     the fading side receives positive rates). Samples do not overlap: the next
     entry is only considered after the previous hold ends. That matters on
     Hyperliquid, where funding is hourly.
+
+    Settlement times are floored to the candle grid before matching so a
+    fundingTime a few ms after the hour does not skip a bar or drop accrual.
     """
     out = SampleList()
     missing = []
@@ -343,11 +364,13 @@ def funding_carry(data: dict[str, list[Candle]], min_abs_rate: float,
             missing.append(symbol)
             continue
         ts = [c.timestamp for c in candles]
+        bar = _bar_ms(candles)
         next_i = 0
         for funding_time, rate in rows:
             if abs(rate) < min_abs_rate or rate == 0:
                 continue
-            i = _first_at_or_after(ts, funding_time)
+            signal_ts = _floor_to_bar(funding_time, bar)
+            i = _first_at_or_after(ts, signal_ts)
             if i is None or i < next_i or i + hold_bars >= len(candles):
                 continue
             fwd = _forward_return(candles, i, hold_bars)
@@ -355,8 +378,10 @@ def funding_carry(data: dict[str, list[Candle]], min_abs_rate: float,
                 continue
             entry_ts = candles[i].timestamp
             exit_ts = candles[i + hold_bars].timestamp
-            # Settlements after we are in, through the exit bar.
-            accrued = sum(r for t, r in rows if entry_ts < t <= exit_ts)
+            # Settlements after we are in, through the exit bar (floored).
+            accrued = sum(
+                r for t, r in rows
+                if entry_ts < _floor_to_bar(t, bar) <= exit_ts)
             # Positive accrued funding pays longs / pays us when short.
             short = rate > 0
             signed_px = -fwd if short else fwd
