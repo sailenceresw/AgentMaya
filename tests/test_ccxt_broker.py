@@ -8,29 +8,46 @@ from maya.strategy.models import TradeIntent
 
 
 class _Ex:
-    def __init__(self, open_orders=(), fill_after_polls: int = 0):
+    def __init__(self, open_orders=(), fill_after_polls: int = 0,
+                 partial_at_timeout: float | None = None,
+                 fail_stop: bool = False):
         self.orders = []
         self.cancelled = []
         self._open = list(open_orders)
         self._fill_after = fill_after_polls
+        self._partial = partial_at_timeout
+        self._fail_stop = fail_stop
         self._polls: dict[str, int] = {}
         self._n = 0
+        self._amounts: dict[str, float] = {}
 
     def set_margin_mode(self, *a): pass
     def set_leverage(self, *a): pass
 
     def create_order(self, symbol, type_, side, amount, price, params=None):
+        if self._fail_stop and type_ == "STOP_MARKET":
+            raise RuntimeError("stop rejected")
         self._n += 1
         oid = f"o{self._n}"
         self.orders.append((type_, side, amount, price, dict(params or {}), oid))
-        return {"id": oid, "status": "open", "filled": 0.0, "amount": amount}
+        self._amounts[oid] = float(amount or 0.0)
+        return {"id": oid, "status": "open", "filled": 0.0, "amount": amount,
+                "average": price}
 
     def fetch_order(self, oid, symbol):
         self._polls[oid] = self._polls.get(oid, 0) + 1
-        entry = next(o for o in self.orders if o[5] == oid)
-        amount = entry[2] or 0.0
+        amount = self._amounts.get(oid, 0.0)
+        # After cancel, a partial is reported as canceled with its fill.
+        if oid in self.cancelled and self._partial is not None:
+            return {"id": oid, "status": "canceled", "filled": self._partial,
+                    "amount": amount, "average": 100.0}
         if self._polls[oid] > self._fill_after:
-            return {"id": oid, "status": "closed", "filled": amount, "amount": amount}
+            if self._partial is not None and oid not in self.cancelled:
+                # Still resting with a partial fill (timeout path).
+                return {"id": oid, "status": "open", "filled": self._partial,
+                        "amount": amount, "average": 100.0}
+            return {"id": oid, "status": "closed", "filled": amount,
+                    "amount": amount, "average": 100.0}
         return {"id": oid, "status": "open", "filled": 0.0, "amount": amount}
 
     def fetch_open_orders(self, symbol):
@@ -55,6 +72,7 @@ def _broker(ex, **kw) -> CCXTBroker:
     b = CCXTBroker.__new__(CCXTBroker)
     b.settings = Settings(mode=RunMode.TESTNET, binance_entry_timeout_s=2.0, **kw)
     b.ex = ex
+    b.last_fill = None
     clock = _Clock()
     b._clock, b._sleep = clock, clock.sleep
     return b
@@ -87,11 +105,13 @@ def test_stop_and_tp_wait_until_entry_fills():
     """Placing SL/TP while the entry still rests left closePosition stops and
     reduce-only TPs live with no position. Protective orders must follow a fill."""
     ex = _Ex(fill_after_polls=2)
-    assert _broker(ex).open_position(_intent(), 0.5, 5)
+    b = _broker(ex)
+    assert b.open_position(_intent(), 0.5, 5)
     types = [o[0] for o in ex.orders]
     assert types == ["limit", "STOP_MARKET", "limit"]
     assert ex.orders[0][5] in ex._polls  # entry was polled
     assert ex.orders[2][2] == 0.5        # TP sized to the fill
+    assert b.last_fill is not None and b.last_fill.size == 0.5
 
 
 def test_unfilled_entry_is_cancelled_without_protective_orders():
@@ -99,6 +119,28 @@ def test_unfilled_entry_is_cancelled_without_protective_orders():
     assert _broker(ex).open_position(_intent(), 0.5, 5) is False
     assert [o[0] for o in ex.orders] == ["limit"]
     assert ex.cancelled == ["o1"]
+
+
+def test_partial_fill_at_timeout_keeps_filled_size_and_attaches_stops():
+    """Returning 0 on an open partial left contracts on the venue with no stop."""
+    ex = _Ex(fill_after_polls=0, partial_at_timeout=0.2)
+    b = _broker(ex)
+    assert b.open_position(_intent(), 0.5, 5)
+    assert ex.cancelled == ["o1"]
+    assert b.last_fill is not None and b.last_fill.size == 0.2
+    assert [o[0] for o in ex.orders] == ["limit", "STOP_MARKET", "limit"]
+    assert ex.orders[2][2] == 0.2  # TP sized to the partial
+
+
+def test_stop_failure_after_fill_flattens_the_position():
+    """Cancelling a filled entry does not close contracts — flatten instead."""
+    ex = _Ex(fill_after_polls=0, fail_stop=True)
+    b = _broker(ex)
+    assert b.open_position(_intent(), 0.5, 5) is False
+    types = [o[0] for o in ex.orders]
+    assert "market" in types and b.last_fill is None
+    market = next(o for o in ex.orders if o[0] == "market")
+    assert market[1] == "sell" and market[2] == 0.5 and market[4].get("reduceOnly")
 
 
 def test_breakeven_stop_replacement_uses_the_same_valid_params():
