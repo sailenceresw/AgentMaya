@@ -136,8 +136,8 @@ register(Hypothesis(
 
 register(Hypothesis(
     id="cvd_flip",
-    description="Liquidity sweep and compression breakout with the CVD confirmation "
-                "reversed, on 15m bars, nothing else enabled.",
+    description="Legacy momentum CVD confirmation (delta with the trade) on sweep/"
+                "compression only — negative control now that defaults are mean-reverting.",
     generate=lambda data: pipeline_samples(
         data, timeframe="15m", cvd_flip_setups_enabled=True,
         setups_only="liquidity_sweep_choch_cvd_flip,compression_breakout_cvd_flip"),
@@ -147,12 +147,12 @@ register(Hypothesis(
 
 register(Hypothesis(
     id="maker_cvd_reversion",
-    description="The cvd_flip setups entered with simulated post-only orders "
-                "(60% fill when price trades through, one-candle wait), maker costs.",
+    description="Default mean-reverting CVD sweep/compression with simulated post-only "
+                "entries (60% fill when price trades through, one-candle wait), maker costs.",
     generate=lambda data: pipeline_samples(
-        data, timeframe="15m", cvd_flip_setups_enabled=True,
-        setups_only="liquidity_sweep_choch_cvd_flip,compression_breakout_cvd_flip",
-        paper_entry_mode="post_only"),
+        data, timeframe="15m",
+        setups_only="liquidity_sweep_choch,compression_breakout",
+        paper_entry_mode="post_only", compression_breakout_enabled=True),
     cost="maker_filled",
     timeframe="15m",
 ))

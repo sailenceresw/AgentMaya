@@ -280,14 +280,13 @@ class Settings(BaseSettings):
     pulse_enabled: bool = False
     pulse_ttl_s: int = 900
 
-    # Setup 3 (compression breakout) was unreachable until it was rebuilt to
-    # spec, so it has never been measured, and it confirms longs with the CVD
-    # sign the README's 24-month study found to point the wrong way. Off by
-    # default so live behaviour matches what was measured; turn on only after
-    # `maya.backtest.sweep` shows it paying after fees.
+    # Setup 3 (compression breakout) was unreachable until rebuilt to spec, so
+    # it has never been measured. Off by default; turn on only after
+    # `maya.backtest.sweep` shows it paying after fees. CVD confirmation on
+    # the default setups is mean-reverting (measured).
     compression_breakout_enabled: bool = False
-    # Adds the two flipped-CVD setups (maya.strategy.setups.CVD_FLIP_SETUPS).
-    # Unmeasured, so off.
+    # Adds legacy momentum-CVD setups (maya.strategy.setups.CVD_FLIP_SETUPS).
+    # Off — defaults already use the measured mean-reverting reading.
     cvd_flip_setups_enabled: bool = False
     # Comma-separated setup names to run and nothing else. Blank means the
     # normal selection. For research runs that isolate one idea.

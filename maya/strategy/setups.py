@@ -25,8 +25,9 @@ class SetupContext:
     breakout_down: bool = False
 
 
-# Suffix on a setup name whose CVD confirmation is reversed: a long wants
-# negative delta on the signal bar and a short wants positive.
+# Suffix on a setup that keeps the *legacy momentum* CVD reading (delta with
+# the trade). Default setups use the measured mean-reverting reading instead:
+# a long wants negative delta, a short wants positive.
 CVD_FLIP_SUFFIX = "_cvd_flip"
 
 # Minimum reward:risk each setup demands of its own geometry, before the risk
@@ -95,27 +96,32 @@ def value_area_absorption(sig: SignalObject, ctx: SetupContext) -> TradeIntent |
 
 
 def liquidity_sweep_choch(sig: SignalObject, ctx: SetupContext) -> TradeIntent | None:
-    """Setup 2 — fade a liquidity sweep confirmed by a change of character."""
-    return _liquidity_sweep(sig, ctx, cvd_sign=1, name="liquidity_sweep_choch")
+    """Setup 2 — fade a liquidity sweep; CVD read as mean-reverting (measured)."""
+    return _liquidity_sweep(sig, ctx, cvd_sign=-1, name="liquidity_sweep_choch")
 
 
 def liquidity_sweep_choch_cvd_flip(sig: SignalObject, ctx: SetupContext) -> TradeIntent | None:
-    """Setup 2 with the CVD confirmation reversed (see ``CVD_FLIP_SUFFIX``)."""
-    return _liquidity_sweep(sig, ctx, cvd_sign=-1,
+    """Setup 2 with the legacy momentum CVD reading (see ``CVD_FLIP_SUFFIX``)."""
+    return _liquidity_sweep(sig, ctx, cvd_sign=1,
                             name="liquidity_sweep_choch" + CVD_FLIP_SUFFIX)
 
 
 def _liquidity_sweep(sig: SignalObject, ctx: SetupContext, cvd_sign: int,
                      name: str) -> TradeIntent | None:
-    """``cvd_sign`` is +1 for the original reading (delta with the trade) and
-    -1 for the flipped one (delta against it). Geometry is identical."""
+    """``cvd_sign`` is -1 for the measured mean-reverting reading (default) and
+    +1 for legacy momentum (delta with the trade). Geometry is identical.
+
+    After multiplying, ``cvd < 0`` on a high sweep / ``cvd > 0`` on a low sweep
+    is the confirmation gate — so default (sign -1) wants delta *against*
+    the fade, matching 24-month order-flow measurements.
+    """
     cvd = sig.cvd_1m * cvd_sign
     vol_spike = sig.volume > 2.0 * sig.avg_volume
     if not vol_spike:
         return None
     price = sig.price
 
-    # High sweep: buyers' breakout absorbed, sellers regain control (cvd < 0).
+    # High sweep short: default wants positive raw delta (buyers trapped).
     buffer = _stop_buffer(price, sig.atr)
     if ctx.swept_high and cvd < 0:
         entry = price
@@ -125,7 +131,7 @@ def _liquidity_sweep(sig: SignalObject, ctx: SetupContext, cvd_sign: int,
             return TradeIntent(sig.symbol, "short", name,
                                entry, sl, tp1, tp1, 0, [], _rr(entry, sl, tp1), sig.timestamp)
 
-    # Low sweep: sellers' breakdown absorbed, buyers regain control (cvd > 0).
+    # Low sweep long: default wants negative raw delta (sellers trapped).
     if ctx.swept_low and cvd > 0:
         entry = price
         sl = sig.low - buffer
@@ -144,12 +150,13 @@ COMPRESSION_TARGET_RANGES = 2.0    # measured move: range height x 2 minimum
 
 
 def compression_breakout(sig: SignalObject, ctx: SetupContext) -> TradeIntent | None:
-    return _compression_breakout(sig, ctx, cvd_sign=1, name="compression_breakout")
+    """Setup 3 — compression breakout; CVD read as mean-reverting (measured)."""
+    return _compression_breakout(sig, ctx, cvd_sign=-1, name="compression_breakout")
 
 
 def compression_breakout_cvd_flip(sig: SignalObject, ctx: SetupContext) -> TradeIntent | None:
-    """Setup 3 with the CVD confirmation reversed (see ``CVD_FLIP_SUFFIX``)."""
-    return _compression_breakout(sig, ctx, cvd_sign=-1,
+    """Setup 3 with the legacy momentum CVD reading (see ``CVD_FLIP_SUFFIX``)."""
+    return _compression_breakout(sig, ctx, cvd_sign=1,
                                  name="compression_breakout" + CVD_FLIP_SUFFIX)
 
 
@@ -158,7 +165,8 @@ def _compression_breakout(sig: SignalObject, ctx: SetupContext, cvd_sign: int,
     """Setup 3 — trade the expansion out of a tight compression range.
 
     Built to spec 6.2: a sub-0.3% range over the prior 30 candles, a volume
-    expansion (>3x average), a CVD push in the breakout direction, and a
+    expansion (>3x average), CVD confirmation (default: mean-reverting —
+    delta against the breakout; ``*_cvd_flip`` keeps momentum), and a
     close beyond the range with a body over half the candle. The stop is
     mid-range and may be at most 0.5% from entry.
 
@@ -200,7 +208,6 @@ def _compression_breakout(sig: SignalObject, ctx: SetupContext, cvd_sign: int,
 
 
 ALL_SETUPS = (value_area_absorption, liquidity_sweep_choch, compression_breakout)
-# Off unless MAYA_CVD_FLIP_SETUPS_ENABLED. The README measured positive delta
-# ahead of *negative* returns, so these take the same sweeps and breakouts but
-# want the bar's delta to point against the trade. Unmeasured as setups.
+# Off unless MAYA_CVD_FLIP_SETUPS_ENABLED. Legacy momentum CVD confirmation
+# (delta with the trade) — kept for A/B comparison against the measured default.
 CVD_FLIP_SETUPS = (liquidity_sweep_choch_cvd_flip, compression_breakout_cvd_flip)
