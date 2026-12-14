@@ -17,6 +17,11 @@ https://data.binance.vision (USD-M futures: data/futures/um/monthly/klines/
         --symbols BTCUSDT --timeframes 1h --start 2025-01-01 --end 2025-12-31
 
 Both paths keep the taker-buy volume column, so CVD stays real order flow.
+
+Funding when the API is blocked (data.binance.vision monthly dumps):
+
+    python -m maya.data.download --import-funding-vision \\
+        --symbols BTCUSDT,ETHUSDT,SOLUSDT --start 2024-08-10 --end 2026-08-09
 """
 from __future__ import annotations
 
@@ -24,6 +29,7 @@ import argparse
 import csv
 import io
 import sys
+import urllib.request
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -83,6 +89,54 @@ def import_dumps(paths: list[str], start_ms: int, end_ms: int) -> list[list]:
     return [by_ts[t] for t in sorted(by_ts)]
 
 
+def _months_covering(start: str, end: str) -> list[str]:
+    """Inclusive calendar months touched by ``start``..``end`` (ISO dates)."""
+    y0, m0, _ = (int(x) for x in start.split("-"))
+    y1, m1, _ = (int(x) for x in end.split("-"))
+    out: list[str] = []
+    y, m = y0, m0
+    while (y, m) <= (y1, m1):
+        out.append(f"{y}-{m:02d}")
+        m += 1
+        if m > 12:
+            y, m = y + 1, 1
+    return out
+
+
+def import_funding_vision(symbol: str, start: str, end: str) -> list[tuple[int, float]]:
+    """Pull monthly fundingRate zips from data.binance.vision for ``symbol``."""
+    start_ms, end_ms = _ms(start), _ms(end)
+    rows: list[tuple[int, float]] = []
+    for month in _months_covering(start, end):
+        url = (f"https://data.binance.vision/data/futures/um/monthly/fundingRate/"
+               f"{symbol}/{symbol}-fundingRate-{month}.zip")
+        try:
+            with urllib.request.urlopen(url, timeout=60) as resp:
+                raw = resp.read()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("skip {} {}: {}", symbol, month, exc)
+            continue
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            with zf.open(zf.namelist()[0]) as fh:
+                text = io.TextIOWrapper(fh, encoding="utf-8")
+                for rec in csv.DictReader(text):
+                    ts = int(float(rec.get("fundingTime") or rec.get("calc_time")
+                                   or rec["calcTime"]))
+                    rate = float(rec.get("fundingRate") or rec.get("last_funding_rate")
+                                 or rec["lastFundingRate"])
+                    if start_ms <= ts <= end_ms:
+                        rows.append((ts, rate))
+    rows.sort()
+    dedup: list[tuple[int, float]] = []
+    seen: set[int] = set()
+    for t, r in rows:
+        if t in seen:
+            continue
+        seen.add(t)
+        dedup.append((t, r))
+    return dedup
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="maya.data.download", description=__doc__.split("\n")[0])
     p.add_argument("--symbols", default="BTCUSDT")
@@ -92,6 +146,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--import-dumps", nargs="+", metavar="FILE",
                    help="data.binance.vision .zip/.csv files instead of the API "
                         "(one symbol and timeframe per call)")
+    p.add_argument("--import-funding-vision", action="store_true",
+                   help="download fundingRate monthly dumps from data.binance.vision "
+                        "(use when fapi is geo-blocked)")
     p.add_argument("--no-funding", action="store_true", help="skip funding history")
     a = p.parse_args(argv)
 
@@ -100,6 +157,23 @@ def main(argv: list[str] | None = None) -> None:
     symbols = [s.strip().upper() for s in a.symbols.split(",") if s.strip()]
     timeframes = [t.strip() for t in a.timeframes.split(",") if t.strip()]
     start_ms, end_ms = _ms(a.start), _ms(a.end)
+
+    if a.import_funding_vision:
+        failed = 0
+        for symbol in symbols:
+            rows = import_funding_vision(symbol, a.start, a.end)
+            out = funding_cache_path(symbol, a.start, a.end)
+            if not rows:
+                failed += 1
+                logger.error("{}: no funding rows", symbol)
+                continue
+            Path(out).parent.mkdir(parents=True, exist_ok=True)
+            with open(out, "w", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["funding_time", "funding_rate"])
+                w.writerows(rows)
+            logger.info("{}: {} funding rows -> {}", symbol, len(rows), out)
+        sys.exit(1 if failed else 0)
 
     if a.import_dumps:
         if len(symbols) != 1 or len(timeframes) != 1:
