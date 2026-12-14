@@ -225,16 +225,22 @@ class ExecutionEngine:
 
             # Check SL / TP against the stop as it stands at candle open
             # (conservative: stop checked before target on the same bar).
+            # Gaps: if the bar opens through the level, fill at the open —
+            # filling at the stop/TP after a gap understated adverse exits.
             if pos.direction == "long":
                 if candle.low <= pos.stop_loss:
-                    return self._close(pos.stop_loss, candle.timestamp, "stop_loss")
+                    fill = candle.open if candle.open < pos.stop_loss else pos.stop_loss
+                    return self._close(fill, candle.timestamp, "stop_loss")
                 if candle.high >= pos.take_profit:
-                    return self._close(pos.take_profit, candle.timestamp, "take_profit")
+                    fill = candle.open if candle.open > pos.take_profit else pos.take_profit
+                    return self._close(fill, candle.timestamp, "take_profit")
             else:
                 if candle.high >= pos.stop_loss:
-                    return self._close(pos.stop_loss, candle.timestamp, "stop_loss")
+                    fill = candle.open if candle.open > pos.stop_loss else pos.stop_loss
+                    return self._close(fill, candle.timestamp, "stop_loss")
                 if candle.low <= pos.take_profit:
-                    return self._close(pos.take_profit, candle.timestamp, "take_profit")
+                    fill = candle.open if candle.open < pos.take_profit else pos.take_profit
+                    return self._close(fill, candle.timestamp, "take_profit")
 
             self._protect_profit(pos, candle)
 
@@ -313,7 +319,12 @@ class ExecutionEngine:
             fav = (candle.close - pos.entry_price) / pos.entry_price
             if not long:
                 fav = -fav
-            if fav < self.settings.profit_lock_trigger_pct / 100.0:
+            one_r = abs(pos.entry_price - (pos.initial_stop_loss or pos.stop_loss))
+            if one_r > 0:
+                trigger = self.settings.profit_lock_trigger_r * one_r / pos.entry_price
+            else:
+                trigger = self.settings.profit_lock_trigger_pct / 100.0
+            if fav < trigger:
                 return self._trail(pos, candle)
             fee_offset = pos.entry_price * self.fees.worst_round_trip(self.order_type)
             lock = pos.entry_price + fee_offset if long else pos.entry_price - fee_offset

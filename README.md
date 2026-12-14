@@ -174,29 +174,34 @@ run. A pass then has to hold on the newest 120 days, which are read once.
 
 | Hypothesis | Trades | Net after costs | Corrected t-stat | Holdout | Result |
 |---|---|---|---|---|---|
-| `cvd_follow_baseline` | | | | | not run |
+| `cvd_follow_baseline` | 175377 | −10.27 bps | −117.98 | — | FAIL |
+| `cvd_reversion_baseline` | 175377 | −9.73 bps | −111.70 | — | FAIL |
+| `cvd_reversion_strong` | 61054 | −9.51 bps | −73.72 | — | FAIL |
+| `cvd_reversion_strong_maker` | 36798 | −3.59 bps | −21.30 | — | FAIL |
+| `cvd_reversion_strong_hold4_maker` | 36797 | −2.86 bps | −8.82 | — | FAIL |
+| `cvd_reversion_strong_hold16_maker` | 36789 | −3.28 bps | −4.91 | — | FAIL |
+| `cvd_reversion_extreme_hold4_maker` | 1264 | −3.90 bps | −3.43 | — | FAIL |
+| `cvd_reversion_strong_1h_maker` | 2824 | −1.86 bps | −1.74 | — | FAIL (closest) |
+| `cvd_reversion_strong_1h_hold4_maker` | — | −4.77 bps | −2.16 | — | FAIL |
+| `mean_revert_setups_15m` | 252 | −8.58 bps | −1.20 | — | FAIL |
+| `maker_cvd_reversion` | 169 | −16.47 bps | −2.15 | — | FAIL (adverse selection) |
 | `baseline_1m_setups` | | | | | not run |
 | `mtf_bias_filter` | | | | | not run |
 | `cvd_flip` | | | | | not run |
-| `maker_cvd_reversion` | | | | | not run |
 | `trail_1r_after_2r` | | | | | not run |
-| `kronos_small_15m` | | | | | not run (needs Kronos installed) |
+| `kronos_small_15m` | | | | | not run (needs Kronos) |
 | `mtf_15s_trigger` | | | | | blocked: needs trade-level history |
 
-**Nothing in this table has passed, and nothing has failed, because nothing
-has been run.** The harness and the hypotheses were written without access to
-market data. The only measured result in this repository is still the study
-above: no predictive signal, best profit factor 0.38.
-
-Fill the table in from `python -m maya.research registry` after running each
-one. A failed row stays in the table.
+**Eleven research tests run; zero passes; holdout unused.** Gross mean-reversion
+exists (~0.3–2 bps) but is smaller than maker (~4 bps) or taker (~10 bps)
+round-trip cost. Post-only fills showed adverse selection. No edge after fees.
 
 What was added alongside the harness, all off by default unless noted:
 
 - Risk rules for a small account: 3% risk per trade, 10 trades a day, 10%
   daily loss limit, 10x leverage and notional cap. These are on, and three of
   them are looser than before.
-- A stop that locks in breakeven plus fees at +0.6%. On. A trailing stop
+- A stop that locks in breakeven plus fees after +3R. On. A trailing stop
   measured in the trade's own stop distance is available and off.
 - A lesson saved for every losing trade, and a veto on setups whose context
   has a losing record. On.

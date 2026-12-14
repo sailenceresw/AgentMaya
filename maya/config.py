@@ -95,9 +95,14 @@ class Settings(BaseSettings):
     leverage: int = 10
 
     # -- profit protection -------------------------------------------------- #
-    # Once price has moved this far in favour (percent of entry, on a close),
-    # the stop goes to entry plus the round-trip fees, so a reversal from
-    # there costs nothing. A stop only ever moves towards profit.
+    # Once a close is this many initial-stop distances (R) in favour, the stop
+    # goes to entry plus round-trip fees. Flat percent used to arm at ~1R on
+    # tight stops while the entry gate assumed a full 4R+ target — that
+    # truncated the winners the fee gate had counted on. A stop only ever
+    # moves towards profit.
+    profit_lock_trigger_r: float = 3.0
+    # Fallback only when initial stop distance is missing/zero (should not
+    # happen in normal trades). Prefer profit_lock_trigger_r.
     profit_lock_trigger_pct: float = 0.6
     # What happens after the lock:
     # "off": nothing. The trade runs to its target or back to the lock. This
@@ -280,14 +285,13 @@ class Settings(BaseSettings):
     pulse_enabled: bool = False
     pulse_ttl_s: int = 900
 
-    # Setup 3 (compression breakout) was unreachable until it was rebuilt to
-    # spec, so it has never been measured, and it confirms longs with the CVD
-    # sign the README's 24-month study found to point the wrong way. Off by
-    # default so live behaviour matches what was measured; turn on only after
-    # `maya.backtest.sweep` shows it paying after fees.
+    # Setup 3 (compression breakout) was unreachable until rebuilt to spec, so
+    # it has never been measured. Off by default; turn on only after
+    # `maya.backtest.sweep` shows it paying after fees. CVD confirmation on
+    # the default setups is mean-reverting (measured).
     compression_breakout_enabled: bool = False
-    # Adds the two flipped-CVD setups (maya.strategy.setups.CVD_FLIP_SETUPS).
-    # Unmeasured, so off.
+    # Adds legacy momentum-CVD setups (maya.strategy.setups.CVD_FLIP_SETUPS).
+    # Off — defaults already use the measured mean-reverting reading.
     cvd_flip_setups_enabled: bool = False
     # Comma-separated setup names to run and nothing else. Blank means the
     # normal selection. For research runs that isolate one idea.
@@ -330,6 +334,9 @@ class Settings(BaseSettings):
     # Credentials are read without the MAYA_ prefix.
     binance_api_key: str = Field(default="", validation_alias="BINANCE_API_KEY")
     binance_api_secret: str = Field(default="", validation_alias="BINANCE_API_SECRET")
+    # Seconds to wait for a Binance limit entry before cancelling it. Protective
+    # SL/TP are attached only after a fill (see CCXTBroker.open_position).
+    binance_entry_timeout_s: float = 20.0
     anthropic_api_key: str = Field(default="", validation_alias="ANTHROPIC_API_KEY")
 
     @field_validator("leverage")
@@ -413,8 +420,8 @@ class Settings(BaseSettings):
             raise ValueError(f"profit_trail_mode={v!r} must be 'off', 'pct' or 'r'")
         return v
 
-    @field_validator("profit_lock_trigger_pct", "profit_trail_pct", "profit_trail_r",
-                     "profit_trail_start_r")
+    @field_validator("profit_lock_trigger_pct", "profit_lock_trigger_r",
+                     "profit_trail_pct", "profit_trail_r", "profit_trail_start_r")
     @classmethod
     def _profit_protection_positive(cls, v: float) -> float:
         if v <= 0:

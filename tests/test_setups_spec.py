@@ -26,7 +26,8 @@ def _tight_then(breakout: Candle, n=COMPRESSION_LOOKBACK + 5) -> SignalObject:
     return proc.process(breakout)
 
 
-def _bull_breakout(close=100.08, high=100.09, open_=100.0, vol=400.0, buy=330.0):
+def _bull_breakout(close=100.08, high=100.09, open_=100.0, vol=400.0, buy=70.0):
+    """Default taker-buy is sell-heavy so the measured mean-reverting CVD gate passes."""
     return Candle(99 * 60_000, open_, high, 99.99, close, vol, taker_buy_volume=buy)
 
 
@@ -46,11 +47,25 @@ def test_range_needs_the_full_lookback():
     assert sig.range_high is None
 
 
+def test_avg_volume_excludes_the_current_candle():
+    """Including this bar understated volume spikes used by setups and confluence."""
+    proc = SignalProcessor("BTCUSDT")
+    for i in range(10):
+        proc.process(Candle(i * 60_000, 100, 101, 99, 100, 100.0))
+    sig = proc.process(Candle(10 * 60_000, 100, 101, 99, 100, 400.0))
+    assert sig.avg_volume == pytest.approx(100.0)
+    assert sig.volume == 400.0
+
+
 # -- compression breakout ---------------------------------------------------------- #
 def test_compression_breakout_fires_on_a_clean_breakout():
     """Regression: stop at mid-range with a 2x-range target capped R:R at
-    1:4, so the setup required 1:5 and could never fire."""
-    sig = _tight_then(_bull_breakout())
+    1:4, so the setup required 1:5 and could never fire.
+
+    Default CVD is mean-reverting: long breakout wants sellers dominant
+    (taker buy well under half of volume).
+    """
+    sig = _tight_then(_bull_breakout(buy=70.0))
     intent = compression_breakout(sig, _CTX)
     assert intent is not None and intent.direction == "long"
     assert intent.stop_loss == pytest.approx(100.0)                 # mid-range
@@ -59,16 +74,17 @@ def test_compression_breakout_fires_on_a_clean_breakout():
 
 
 def test_compression_breakout_needs_volume_cvd_and_a_full_body():
-    assert compression_breakout(_tight_then(_bull_breakout(vol=150.0, buy=120)), _CTX) is None
-    assert compression_breakout(_tight_then(_bull_breakout(buy=100.0)), _CTX) is None  # CVD < 0
+    assert compression_breakout(_tight_then(_bull_breakout(vol=150.0, buy=30)), _CTX) is None
+    # Momentum (buy-heavy) delta fails the measured mean-reverting gate.
+    assert compression_breakout(_tight_then(_bull_breakout(buy=330.0)), _CTX) is None
     # Long upper wick: closes beyond the range but the body is under half the candle.
-    assert compression_breakout(_tight_then(_bull_breakout(close=100.05, high=100.30)),
+    assert compression_breakout(_tight_then(_bull_breakout(close=100.05, high=100.30, buy=70)),
                                 _CTX) is None
 
 
 def test_compression_breakout_refuses_a_stop_over_half_a_percent():
     # A breakout that has already run 0.8% puts mid-range too far below entry.
-    far = _bull_breakout(close=100.8, high=100.81, open_=100.0, vol=400, buy=330)
+    far = _bull_breakout(close=100.8, high=100.81, open_=100.0, vol=400, buy=70)
     assert compression_breakout(_tight_then(far), _CTX) is None
 
 

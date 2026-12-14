@@ -32,24 +32,26 @@ _LOW_SWEEP = SetupContext(swing_high_15m=104.0, swing_low_15m=99.5, range_pct=0.
                           swept_low=True)
 
 
-def test_original_sweep_short_wants_negative_delta_and_the_flip_wants_positive():
-    assert liquidity_sweep_choch(_sweep_sig(-5), _HIGH_SWEEP).direction == "short"
-    assert liquidity_sweep_choch(_sweep_sig(+5), _HIGH_SWEEP) is None
-    assert liquidity_sweep_choch_cvd_flip(_sweep_sig(-5), _HIGH_SWEEP) is None
-    flipped = liquidity_sweep_choch_cvd_flip(_sweep_sig(+5), _HIGH_SWEEP)
-    assert flipped.direction == "short"
-    assert flipped.setup_name == "liquidity_sweep_choch_cvd_flip"
+def test_default_sweep_short_wants_positive_delta_legacy_wants_negative():
+    """Measured reading: positive delta precedes negative returns, so a high
+    sweep short confirms on *positive* delta. Legacy ``*_cvd_flip`` keeps momentum."""
+    assert liquidity_sweep_choch(_sweep_sig(+5), _HIGH_SWEEP).direction == "short"
+    assert liquidity_sweep_choch(_sweep_sig(-5), _HIGH_SWEEP) is None
+    assert liquidity_sweep_choch_cvd_flip(_sweep_sig(+5), _HIGH_SWEEP) is None
+    legacy = liquidity_sweep_choch_cvd_flip(_sweep_sig(-5), _HIGH_SWEEP)
+    assert legacy.direction == "short"
+    assert legacy.setup_name == "liquidity_sweep_choch_cvd_flip"
 
 
-def test_flip_keeps_the_geometry_of_the_original():
+def test_flip_keeps_the_geometry_of_the_default():
     sig_low = SignalObject(timestamp=0, symbol="BTCUSDT", price=100.0, high=100.1, low=99.4,
-                           cvd_1m=5, volume=300.0, avg_volume=100.0, atr=0.1)
-    original = liquidity_sweep_choch(sig_low, _LOW_SWEEP)
-    sig_low.cvd_1m = -5
-    flipped = liquidity_sweep_choch_cvd_flip(sig_low, _LOW_SWEEP)
-    assert original.direction == flipped.direction == "long"
-    assert (original.entry_price, original.stop_loss, original.take_profit_1) == \
-        (flipped.entry_price, flipped.stop_loss, flipped.take_profit_1)
+                           cvd_1m=-5, volume=300.0, avg_volume=100.0, atr=0.1)
+    default = liquidity_sweep_choch(sig_low, _LOW_SWEEP)
+    sig_low.cvd_1m = 5
+    legacy = liquidity_sweep_choch_cvd_flip(sig_low, _LOW_SWEEP)
+    assert default.direction == legacy.direction == "long"
+    assert (default.entry_price, default.stop_loss, default.take_profit_1) == \
+        (legacy.entry_price, legacy.stop_loss, legacy.take_profit_1)
 
 
 def _breakout(buy):
@@ -61,22 +63,22 @@ def _breakout(buy):
                                taker_buy_volume=buy))
 
 
-def test_compression_flip_takes_the_breakout_only_against_the_delta():
+def test_compression_default_takes_breakout_against_delta_legacy_with_it():
     ctx = SetupContext(0, 0, 0)
     with_delta, against_delta = _breakout(330.0), _breakout(70.0)
-    assert compression_breakout(with_delta, ctx).direction == "long"
-    assert compression_breakout_cvd_flip(with_delta, ctx) is None
-    assert compression_breakout(against_delta, ctx) is None
-    flipped = compression_breakout_cvd_flip(against_delta, ctx)
-    assert flipped.direction == "long" and flipped.setup_name.endswith("_cvd_flip")
+    assert compression_breakout(against_delta, ctx).direction == "long"
+    assert compression_breakout_cvd_flip(against_delta, ctx) is None
+    assert compression_breakout(with_delta, ctx) is None
+    legacy = compression_breakout_cvd_flip(with_delta, ctx)
+    assert legacy.direction == "long" and legacy.setup_name.endswith("_cvd_flip")
 
 
-def test_confluence_scores_cvd_on_the_flipped_reading():
+def test_confluence_scores_cvd_on_each_setups_own_reading():
     sig = _sweep_sig(+5)
-    original_name = liquidity_sweep_choch(_sweep_sig(-5), _HIGH_SWEEP)   # short, cvd < 0
-    flipped = liquidity_sweep_choch_cvd_flip(sig, _HIGH_SWEEP)           # short, cvd > 0
-    assert "cvd" in score_confluence(flipped, sig)[1]
-    assert "cvd" not in score_confluence(original_name, sig)[1]
+    default = liquidity_sweep_choch(sig, _HIGH_SWEEP)                    # short, +delta
+    legacy = liquidity_sweep_choch_cvd_flip(_sweep_sig(-5), _HIGH_SWEEP)  # short, -delta
+    assert "cvd" in score_confluence(default, sig)[1]
+    assert "cvd" not in score_confluence(legacy, sig)[1]
 
 
 def test_flipped_setups_are_off_unless_enabled():

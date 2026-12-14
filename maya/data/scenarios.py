@@ -80,10 +80,11 @@ class ScenarioFeed:
         ):
             step(o, h, l, c, 150, 0.6)
 
-        # 3) The sweep: poke above the ~67,000 swing high on heavy SELL volume
-        #    and close back inside (~66,800). cvd_1m < 0 => buyers absorbed.
+        # 3) The sweep: poke above the ~67,000 swing high on heavy BUY volume
+        #    and close back inside (~66,800). Positive delta confirms the short
+        #    under the measured mean-reverting CVD reading (buyers trapped).
         #    entry 66,800 / SL ~67,390 / target swing-low 63,700 => R:R ~5.3.
-        step(o=66_950, h=67_120, l=66_750, c=66_800, vol=520, br=0.20)
+        step(o=66_950, h=67_120, l=66_750, c=66_800, vol=520, br=0.80)
 
         # 4) Follow-through down so the take-profit resolves during management.
         for o, h, l, c in (

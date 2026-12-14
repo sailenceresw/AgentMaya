@@ -26,10 +26,10 @@ def score_confluence(intent: TradeIntent, sig: SignalObject,
         factors.append("volume")
 
     cvd_dir = "bullish" if intent.direction == "long" else "bearish"
-    # A flipped setup reads delta the other way round, so its CVD factor is
-    # scored on that reading; otherwise the factor would always count against
-    # the very condition the setup requires.
-    cvd_1m = -sig.cvd_1m if intent.setup_name.endswith("_cvd_flip") else sig.cvd_1m
+    # Default setups read delta as mean-reverting (measured). Legacy
+    # ``*_cvd_flip`` setups keep momentum confirmation; score each on the
+    # reading its own gate used, or the factor fights the setup condition.
+    cvd_1m = sig.cvd_1m if intent.setup_name.endswith("_cvd_flip") else -sig.cvd_1m
     if sig.cvd_divergence == cvd_dir or (cvd_1m > 0) == (intent.direction == "long"):
         score += 1
         factors.append("cvd")

@@ -171,45 +171,57 @@ def _open(direction="long", **kw):
     return engine
 
 
-def test_stop_stays_put_below_the_trigger():
+def test_stop_stays_put_below_the_r_trigger():
+    """1R = 0.5 here; default lock is 3R (+1.5). A +1.4R close must not lock."""
     engine = _open()
-    engine.manage(_bar(1, 100, 100.5, 99.9, 100.5))      # +0.5%, trigger is 0.6%
+    engine.manage(_bar(1, 100, 100.8, 99.9, 100.7))      # +1.4R
     assert engine.position.stop_loss == 99.5
     assert not engine.position.moved_to_breakeven
+
+
+def test_lock_waits_for_configured_r_not_a_flat_percent():
+    """Risk gates on full TP (often 4R+); a flat 0.6% lock armed near 1R and
+    truncated the winners the fee gate had counted on."""
+    engine = _open()
+    assert engine.settings.profit_lock_trigger_r == 3.0
+    engine.manage(_bar(1, 100, 100.7, 100.0, 100.7))     # +1.4R: still open risk
+    assert not engine.position.moved_to_breakeven
+    engine.manage(_bar(2, 100.7, 101.6, 100.6, 101.55))  # +3.1R: lock
+    assert engine.position.moved_to_breakeven
 
 
 def test_default_is_lock_only_with_no_trail():
     engine = _open()
     assert engine.settings.profit_trail_mode == "off"
-    engine.manage(_bar(1, 100, 100.7, 100.0, 100.7))     # +0.7% close: lock fires
+    engine.manage(_bar(1, 100, 101.6, 100.0, 101.55))    # +3.1R close: lock fires
     pos = engine.position
     fees = 100 * engine.fees.worst_round_trip(engine.order_type)
     assert pos.moved_to_breakeven and pos.stop_loss == pytest.approx(100 + fees)
-    engine.manage(_bar(2, 100.7, 101.5, 100.6, 101.4))   # runs on: the stop stays put
-    engine.manage(_bar(3, 101.4, 101.9, 101.0, 101.8))
+    engine.manage(_bar(2, 101.55, 102.5, 101.4, 102.4))  # runs on: the stop stays put
+    engine.manage(_bar(3, 102.4, 102.9, 102.0, 102.8))
     assert pos.stop_loss == pytest.approx(100 + fees)
 
 
 def test_lock_only_lets_a_winner_pull_back_and_still_reach_target():
-    """The case the 0.3% trail got wrong: +1.5%, a 0.5% pullback, then target."""
+    """After a 3R lock, a pullback to just above BE still lets TP print."""
     engine = _open()
-    engine.manage(_bar(1, 100, 100.7, 100.0, 100.7))
-    engine.manage(_bar(2, 100.7, 101.5, 100.9, 101.4))
-    assert engine.manage(_bar(3, 101.4, 101.4, 100.9, 101.0)) is None   # pullback survives
+    engine.manage(_bar(1, 100, 101.6, 100.0, 101.55))
+    engine.manage(_bar(2, 101.55, 102.5, 101.4, 102.4))
+    assert engine.manage(_bar(3, 102.4, 102.4, 100.9, 101.0)) is None   # pullback survives
     result = engine.manage(_bar(4, 101.0, 104.2, 101.0, 104.0))
     assert result.reason == "take_profit" and result.exit_price == 104
 
 
 def test_lock_covers_the_round_trip_on_a_reversal():
     engine = _open()
-    engine.manage(_bar(1, 100, 100.7, 100.0, 100.7))
-    result = engine.manage(_bar(2, 100.7, 100.7, 99.0, 99.2))   # reverses through the lock
+    engine.manage(_bar(1, 100, 101.6, 100.0, 101.55))
+    result = engine.manage(_bar(2, 101.55, 101.55, 99.0, 99.2))  # reverses through the lock
     assert result.reason == "stop_loss" and result.pnl_usdt == pytest.approx(0.0, abs=1e-9)
 
 
 def test_short_lock_mirrors_the_long():
     engine = _open("short")
-    engine.manage(_bar(1, 100, 100.0, 99.3, 99.3))
+    engine.manage(_bar(1, 100, 100.0, 98.4, 98.45))      # +3.1R short
     fees = 100 * engine.fees.worst_round_trip(engine.order_type)
     assert engine.position.stop_loss == pytest.approx(100 - fees)
 
@@ -217,33 +229,34 @@ def test_short_lock_mirrors_the_long():
 # pct mode: the old fixed-percent trail, kept so it can be compared.
 def test_pct_trail_follows_the_best_price_after_the_lock():
     engine = _open(profit_trail_mode="pct")
-    engine.manage(_bar(1, 100, 100.7, 100.0, 100.7))
+    engine.manage(_bar(1, 100, 101.6, 100.0, 101.55))
     pos = engine.position
-    assert pos.stop_loss == pytest.approx(100.7 * 0.997)
-    engine.manage(_bar(2, 100.7, 101.5, 100.9, 101.4))
-    assert pos.stop_loss == pytest.approx(101.5 * 0.997)
-    engine.manage(_bar(3, 101.4, 101.45, 101.25, 101.3))  # lower high: never moves back
-    assert pos.stop_loss == pytest.approx(101.5 * 0.997)
+    assert pos.stop_loss == pytest.approx(101.6 * 0.997)
+    engine.manage(_bar(2, 101.55, 102.5, 101.4, 102.4))
+    assert pos.stop_loss == pytest.approx(102.5 * 0.997)
+    engine.manage(_bar(3, 102.4, 102.45, 102.25, 102.3))  # lower high: never moves back
+    assert pos.stop_loss == pytest.approx(102.5 * 0.997)
 
 
 def test_pct_trail_cuts_the_same_winner_short():
     engine = _open(profit_trail_mode="pct")
-    engine.manage(_bar(1, 100, 100.7, 100.0, 100.7))
-    engine.manage(_bar(2, 100.7, 101.5, 100.9, 101.4))
-    result = engine.manage(_bar(3, 101.4, 101.4, 100.9, 101.0))
+    engine.manage(_bar(1, 100, 101.6, 100.0, 101.55))
+    engine.manage(_bar(2, 101.55, 102.5, 101.4, 102.4))
+    result = engine.manage(_bar(3, 102.4, 102.4, 101.9, 102.0))
     assert isinstance(result, TradeResult) and result.reason == "stop_loss"
-    assert result.exit_price == pytest.approx(101.5 * 0.997)   # +1.2%, target was +4%
+    assert result.exit_price == pytest.approx(102.5 * 0.997)
 
 
 def test_pct_trail_short_side():
     engine = _open("short", profit_trail_mode="pct")
-    engine.manage(_bar(1, 100, 100.0, 99.3, 99.3))
-    assert engine.position.stop_loss == pytest.approx(99.3 * 1.003)
+    engine.manage(_bar(1, 100, 100.0, 98.4, 98.45))
+    assert engine.position.stop_loss == pytest.approx(98.4 * 1.003)
 
 
 # r mode: trail measured in the trade's own stop distance (0.5 here, so 1R = 0.5).
 def test_r_trail_waits_until_two_r_in_profit():
-    engine = _open(profit_trail_mode="r")
+    # Early lock (1R) so this test isolates trail arming, not the 3R default.
+    engine = _open(profit_trail_mode="r", profit_lock_trigger_r=1.0)
     engine.manage(_bar(1, 100, 100.95, 100.0, 100.9))    # +1.8R close: lock only
     pos = engine.position
     fees = 100 * engine.fees.worst_round_trip(engine.order_type)
@@ -253,7 +266,7 @@ def test_r_trail_waits_until_two_r_in_profit():
 
 
 def test_r_trail_follows_one_r_behind_and_never_moves_back():
-    engine = _open(profit_trail_mode="r")
+    engine = _open(profit_trail_mode="r", profit_lock_trigger_r=1.0)
     engine.manage(_bar(1, 100, 101.2, 100.0, 101.1))
     engine.manage(_bar(2, 101.1, 102.0, 101.0, 101.9))
     pos = engine.position
@@ -265,13 +278,14 @@ def test_r_trail_follows_one_r_behind_and_never_moves_back():
 
 
 def test_r_trail_is_armed_by_a_close_not_a_wick():
-    engine = _open(profit_trail_mode="r")
+    engine = _open(profit_trail_mode="r", profit_lock_trigger_r=1.0)
     engine.manage(_bar(1, 100, 101.5, 100.0, 100.7))     # wick to +3R, close +1.4R
     assert not engine.position.trail_armed
 
 
 def test_r_trail_short_side_and_configurable_distances():
-    engine = _open("short", profit_trail_mode="r", profit_trail_r=0.5, profit_trail_start_r=1.0)
+    engine = _open("short", profit_trail_mode="r", profit_lock_trigger_r=1.0,
+                   profit_trail_r=0.5, profit_trail_start_r=1.0)
     engine.manage(_bar(1, 100, 100.0, 99.4, 99.45))      # +1.1R close
     assert engine.position.stop_loss == pytest.approx(99.4 + 0.25)
 
@@ -302,16 +316,29 @@ def test_a_stop_can_only_be_tightened():
 def test_broker_refusal_leaves_the_stop_where_it_was(monkeypatch):
     engine = _open()
     monkeypatch.setattr(engine.broker, "update_stop", lambda *a, **k: False)
-    engine.manage(_bar(1, 100, 100.7, 100.0, 100.7))
+    engine.manage(_bar(1, 100, 101.6, 100.0, 101.55))
     assert engine.position.stop_loss == 99.5 and not engine.position.moved_to_breakeven
 
 
 def test_profit_protection_numbers_come_from_config():
-    engine = _open(profit_lock_trigger_pct=1.0, profit_trail_mode="pct", profit_trail_pct=0.5)
-    engine.manage(_bar(1, 100, 100.7, 100.0, 100.7))      # under the 1.0% trigger
+    engine = _open(profit_lock_trigger_r=4.0, profit_trail_mode="pct", profit_trail_pct=0.5)
+    engine.manage(_bar(1, 100, 101.6, 100.0, 101.55))      # +3.1R under a 4R trigger
     assert engine.position.stop_loss == 99.5
-    engine.manage(_bar(2, 100.7, 101.2, 100.6, 101.1))
-    assert engine.position.stop_loss == pytest.approx(101.2 * 0.995)
+    engine.manage(_bar(2, 101.55, 102.2, 101.4, 102.1))    # +4.2R: lock then pct trail
+    assert engine.position.stop_loss == pytest.approx(102.2 * 0.995)
+
+
+def test_stop_fill_uses_open_when_bar_gaps_through_the_level():
+    """Filling at the stop after a gap understated the loss versus live."""
+    engine = _open()
+    result = engine.manage(_bar(1, 99.0, 99.2, 98.5, 98.8))  # opens below SL 99.5
+    assert result.reason == "stop_loss" and result.exit_price == 99.0
+
+
+def test_target_fill_uses_open_when_bar_gaps_through_tp():
+    engine = _open()
+    result = engine.manage(_bar(1, 104.5, 105.0, 104.2, 104.8))  # opens above TP 104
+    assert result.reason == "take_profit" and result.exit_price == 104.5
 
 
 # -- lessons ---------------------------------------------------------------- #

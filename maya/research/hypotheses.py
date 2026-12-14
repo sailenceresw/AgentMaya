@@ -56,6 +56,83 @@ register(Hypothesis(
 ))
 
 
+def _cvd_fade(data: dict[str, list[Candle]], min_share: float = 0.0,
+              horizon: int = 1) -> list[Sample]:
+    """Fade the bar's delta (mean-reversion reading) and hold ``horizon`` bars."""
+    out: list[Sample] = []
+    for candles in data.values():
+        for i, c in enumerate(candles):
+            d = delta_for(c)
+            fwd = forward_return(candles, i, horizon)
+            if fwd is None or d == 0:
+                continue
+            if c.volume and abs(d) / c.volume < min_share:
+                continue
+            # Positive delta -> short (negative of forward); negative delta -> long.
+            out.append(Sample(c.timestamp, -fwd if d > 0 else fwd))
+    return out
+
+
+register(Hypothesis(
+    id="cvd_reversion_baseline",
+    description="Fade each bar's delta, hold one bar, taker costs. The measured reading.",
+    generate=lambda data: _cvd_fade(data),
+))
+
+register(Hypothesis(
+    id="cvd_reversion_strong",
+    description="Fade bars where |delta|/volume >= 0.15, hold one bar, taker costs.",
+    generate=lambda data: _cvd_fade(data, min_share=0.15),
+))
+
+register(Hypothesis(
+    id="cvd_reversion_strong_maker",
+    description="Fade |delta|/volume >= 0.15, hold one bar, maker costs (60% fill).",
+    generate=lambda data: _cvd_fade(data, min_share=0.15),
+    cost="maker",
+))
+
+register(Hypothesis(
+    id="cvd_reversion_strong_hold4_maker",
+    description="Fade |delta|/volume >= 0.15, hold four 15m bars, maker costs (60% fill). "
+                "Fixed before running: longer hold to give a ~1bp/bar effect room vs 4bp RT.",
+    generate=lambda data: _cvd_fade(data, min_share=0.15, horizon=4),
+    cost="maker",
+))
+
+register(Hypothesis(
+    id="cvd_reversion_strong_hold16_maker",
+    description="Fade |delta|/volume >= 0.15, hold sixteen 15m bars (~4h), maker costs. "
+                "Fixed before running: need ~4bp gross to clear maker RT.",
+    generate=lambda data: _cvd_fade(data, min_share=0.15, horizon=16),
+    cost="maker",
+))
+
+register(Hypothesis(
+    id="cvd_reversion_extreme_hold4_maker",
+    description="Fade only |delta|/volume >= 0.40 (extreme imbalance), hold 4 bars, maker.",
+    generate=lambda data: _cvd_fade(data, min_share=0.40, horizon=4),
+    cost="maker",
+))
+
+register(Hypothesis(
+    id="cvd_reversion_strong_1h_maker",
+    description="Fade |delta|/volume >= 0.15 on 1h bars, hold one bar, maker costs. "
+                "Larger bars may move more than 15m per signal.",
+    generate=lambda data: _cvd_fade(data, min_share=0.15, horizon=1),
+    cost="maker",
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="cvd_reversion_strong_1h_hold4_maker",
+    description="Fade |delta|/volume >= 0.15 on 1h bars, hold four hours, maker costs.",
+    generate=lambda data: _cvd_fade(data, min_share=0.15, horizon=4),
+    cost="maker",
+    timeframe="1h",
+))
+
+
 # -- pipeline hypotheses ----------------------------------------------------- #
 def pipeline_samples(data: dict[str, list[Candle]], timeframe: str = "1m",
                      **overrides) -> list[Sample]:
@@ -136,8 +213,8 @@ register(Hypothesis(
 
 register(Hypothesis(
     id="cvd_flip",
-    description="Liquidity sweep and compression breakout with the CVD confirmation "
-                "reversed, on 15m bars, nothing else enabled.",
+    description="Legacy momentum CVD confirmation (delta with the trade) on sweep/"
+                "compression only — negative control now that defaults are mean-reverting.",
     generate=lambda data: pipeline_samples(
         data, timeframe="15m", cvd_flip_setups_enabled=True,
         setups_only="liquidity_sweep_choch_cvd_flip,compression_breakout_cvd_flip"),
@@ -147,13 +224,24 @@ register(Hypothesis(
 
 register(Hypothesis(
     id="maker_cvd_reversion",
-    description="The cvd_flip setups entered with simulated post-only orders "
-                "(60% fill when price trades through, one-candle wait), maker costs.",
+    description="Default mean-reverting CVD sweep/compression with simulated post-only "
+                "entries (60% fill when price trades through, one-candle wait), maker costs.",
     generate=lambda data: pipeline_samples(
-        data, timeframe="15m", cvd_flip_setups_enabled=True,
-        setups_only="liquidity_sweep_choch_cvd_flip,compression_breakout_cvd_flip",
-        paper_entry_mode="post_only"),
+        data, timeframe="15m",
+        setups_only="liquidity_sweep_choch,compression_breakout",
+        paper_entry_mode="post_only", compression_breakout_enabled=True),
     cost="maker_filled",
+    timeframe="15m",
+))
+
+register(Hypothesis(
+    id="mean_revert_setups_15m",
+    description="Mean-reverting CVD liquidity sweep + compression on 15m, immediate "
+                "fill, taker costs. Isolates the sign fix in the real graph.",
+    generate=lambda data: pipeline_samples(
+        data, timeframe="15m",
+        setups_only="liquidity_sweep_choch,compression_breakout",
+        compression_breakout_enabled=True),
     timeframe="15m",
 ))
 
