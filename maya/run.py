@@ -254,6 +254,9 @@ def _report(nodes: TradingNodes, journal: TradeJournal, processed: int) -> None:
         logger.info("Profit factor     : {}", _pf(run["profit_factor"]))
         logger.info("Total PnL         : ${}", run["total_pnl_usdt"])
         logger.info("Expectancy/trade  : ${}", run["expectancy"])
+        if run["breakeven_win_rate"] is not None:
+            logger.info("Payoff ratio      : {} (breakeven win rate {}%)",
+                        run["payoff_ratio"], run["breakeven_win_rate"])
         logger.info("Total fees        : ${}", run["total_fees"])
     else:
         logger.info("No trades were taken in this run.")
