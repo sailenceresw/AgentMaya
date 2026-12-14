@@ -26,7 +26,8 @@ def test_position_sizing_caps_at_notional_limit():
 
 
 def test_position_sizing_uses_fixed_usd_risk():
-    notional = calculate_position_notional(1000, RiskLimits.MAX_RISK_PER_TRADE_USD, entry=100, sl=95)
+    # $5000 so the $20 ceiling binds before the 1% one ($50).
+    notional = calculate_position_notional(5000, RiskLimits.MAX_RISK_PER_TRADE_USD, entry=100, sl=95)
     # risk = $20; sl distance = 5% => notional = 400
     assert abs(notional - 400) < 1e-6
 
@@ -101,9 +102,9 @@ def test_margin_sizing_still_respects_the_per_trade_risk_ceiling():
 
 
 def test_risk_sizing_mode_still_available():
-    rm = RiskManager(Settings(mode=RunMode.SIM, start_equity=1000, leverage=10,
+    rm = RiskManager(Settings(mode=RunMode.SIM, start_equity=5000, leverage=10,
                               sizing_mode="risk", risk_per_trade_usd=20.0,
-                              min_roi_pct=25.0), 1000)
+                              min_roi_pct=25.0), 5000)
     decision = rm.screen(_intent(rr=5.0, take_profit_1=103, stop_loss=99.5), now_ts=0)
     # 0.5% stop, $20 risk -> $4000 notional: derived from the stop, not margin.
     # (A 0.5% stop so the prices really are ~5:1 after fees, as rr=5.0 claims.)

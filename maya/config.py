@@ -89,10 +89,10 @@ class Settings(BaseSettings):
     sizing_mode: str = "margin"
     margin_per_trade_usd: float = 20.0
     risk_per_trade_usd: float = 20.0
-    risk_per_trade_pct: float = 3.0
+    risk_per_trade_pct: float = 0.5
 
     # Leverage actually used for orders. Bounded by RiskLimits.MAX_LEVERAGE.
-    leverage: int = 10
+    leverage: int = 5
 
     # -- profit protection -------------------------------------------------- #
     # Once a close is this many initial-stop distances (R) in favour, the stop
@@ -187,9 +187,14 @@ class Settings(BaseSettings):
     # rate under ``lessons_min_win_rate``, the entry is vetoed. 0.2 is the
     # break-even win rate of a 1:4 trade before fees. Veto only: this can
     # never approve a trade or change a limit.
+    #
+    # Was 5. With five matches the veto fires only on zero wins, and a setup
+    # that truly wins 30% of the time loses five in a row about one time in
+    # six, so the veto mostly reacted to noise. Twenty matches keeps that
+    # false veto rare (tests/test_honest_defaults.py checks the arithmetic).
     lessons_veto_enabled: bool = True
     lessons_similarity: float = 0.75
-    lessons_min_matches: int = 5
+    lessons_min_matches: int = 20
     lessons_min_win_rate: float = 0.2
 
     # Minimum expected ROI **on margin** (i.e. the price move multiplied by
@@ -529,21 +534,20 @@ class RiskLimits:
     """Hard-coded safety limits (spec section 7.1). Treat as immutable."""
 
     # Both ceilings apply to every sizing mode; the smaller one wins. The
-    # percentage is what binds on a small account ($0.30 on $10), the USD
-    # figure on a large one. Raised from 0.5% at the owner's request so a $10
-    # account at 10x can size a trade at all: ten straight losses at 3% is a
-    # 26% drawdown, which is why DAILY_LOSS_LIMIT_PCT below is the real brake.
-    MAX_RISK_PER_TRADE_PCT = 3.0          # % of equity
+    # percentage binds on a small account, the USD figure on a large one.
+    # Was raised to 3% so a $10 account could trade; cut back to 1% (default
+    # 0.5%) because no strategy has passed the research gates yet, and a $10
+    # account cannot pay fees anyway (see MIN_LIVE_EQUITY_USDT).
+    MAX_RISK_PER_TRADE_PCT = 1.0          # % of equity
     MAX_RISK_PER_TRADE_USD = 20.0        # fixed USD risk per trade
     MAX_CONCURRENT_POSITIONS = 1
     MAX_TRADES_PER_DAY = 10
     MAX_CONSECUTIVE_LOSSES = 2            # then cooldown
     COOLDOWN_MINUTES = 60
-    DAILY_LOSS_LIMIT_PCT = 10.0
-    # Left at 8% on purpose: nobody asked for it to move. It is now tighter
-    # than the daily limit, so a single 8% day early in the week halts trading
-    # until the next week. Raise it only by an explicit decision.
-    WEEKLY_LOSS_LIMIT_PCT = 8.0
+    # Six full losses at the 0.5% default. The weekly limit is now looser than
+    # the daily one again; at 10% / 8% the weekly limit halted most weeks.
+    DAILY_LOSS_LIMIT_PCT = 3.0
+    WEEKLY_LOSS_LIMIT_PCT = 6.0
     MAX_LEVERAGE = 10
     # Maintenance margin assumed when estimating where a position liquidates.
     # Hyperliquid BTC is 1.25% (half the initial margin at its 40x max);
@@ -558,6 +562,11 @@ class RiskLimits:
     MIN_RR_FOR_ENTRY = 4.0
     MAX_POSITION_DURATION_HOURS = 4
     EQUITY_FLOOR_USDT = 50.0
+    # Live mode refuses to start below this. Under ~$100 one round trip costs
+    # a large share of the risk per trade (0.26% of notional through
+    # MetaMask), so fees alone make the account lose. Testnet and paper are
+    # not affected.
+    MIN_LIVE_EQUITY_USDT = 100.0
     # A flat $50 floor halts a $10 account before its first trade, so the
     # floor is the smaller of $50 and this share of the starting equity.
     EQUITY_FLOOR_FRACTION_OF_START = 0.5

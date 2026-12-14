@@ -13,6 +13,7 @@ import time
 import uuid
 
 
+from maya.backtest.metrics import breakeven_win_rate_pct
 from maya.execution.engine import TradeResult
 from maya.learning.lessons import derive_lesson
 
@@ -230,6 +231,7 @@ class TradeJournal:
         total_pnl = sum(r["pnl_usdt"] for r in rows)
         avg_win = gross_profit / len(wins) if wins else 0.0
         avg_loss = gross_loss / len(losses) if losses else 0.0
+        breakeven = breakeven_win_rate_pct(avg_win, avg_loss)
         return {
             "trades": n,
             "win_rate": round(len(wins) / n * 100, 2),
@@ -244,6 +246,8 @@ class TradeJournal:
             "avg_win": round(avg_win, 2),
             "avg_loss": round(avg_loss, 2),
             "expectancy": round(total_pnl / n, 2),
+            "payoff_ratio": round(avg_win / avg_loss, 2) if wins and avg_loss else None,
+            "breakeven_win_rate": None if breakeven is None else round(breakeven, 2),
             "total_fees": round(sum(r["fees_usdt"] for r in rows), 2),
         }
 

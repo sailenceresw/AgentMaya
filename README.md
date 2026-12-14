@@ -149,20 +149,21 @@ profit factor 0.38).
 
 Two findings worth knowing before changing anything:
 
-- **The CVD confirmation has the wrong sign.** Positive delta preceded
+- **The CVD confirmation had the wrong sign.** Positive delta preceded
   *negative* forward returns in 8 of 8 sub-periods on BTC and SOL — short-term
-  mean reversion. But `liquidity_sweep_choch` and `compression_breakout` both
-  require `cvd_1m > 0` to confirm a **long**. `maya/agents/flow.py` encodes the
-  measured reading; the legacy setups are deliberately left untouched.
+  mean reversion. Since #36 the default setups confirm with delta *against*
+  the trade; the `*_cvd_flip` variants keep the old momentum reading for
+  comparison. The 22.2% / 0.38 figures above were measured **before** that
+  change and have not been re-run.
 - **The effect is ~1 bps against ~10 bps of round-trip taker cost**, and it is
   what makers earn and takers pay. Capturing it needs post-only limit entries,
   not market orders.
 
 Do not tune thresholds or add indicators to fix this — nine factors have been
 measured and none discriminate. The open directions are: flip the CVD sign and
-re-test, move to maker execution, or change the premise entirely. The first
-two are now declared as hypotheses (`cvd_flip`, `maker_cvd_reversion`) and
-have not been run; see the results table below.
+re-test, move to maker execution, or change the premise entirely.
+`maker_cvd_reversion` has since failed; `cvd_flip` has not been run. See the
+results table below.
 
 ## Results: what has been tested since
 

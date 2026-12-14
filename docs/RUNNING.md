@@ -455,38 +455,25 @@ them, and the risk code imports no LLM.
 
 | Limit | Value |
 |---|---|
-| Risk per trade | 3% of equity, and never more than $20 |
+| Risk per trade | 0.5% of equity by default, never more than 1% or $20 |
 | Position notional | 10x equity |
 | Leverage | 10x maximum, isolated margin |
 | Trades per day | 10 |
-| Daily loss | 10% of the day's starting equity, lifts the next UTC day |
-| Weekly loss | 8% of the week's starting equity |
+| Daily loss | 3% of the day's starting equity, lifts the next UTC day |
+| Weekly loss | 6% of the week's starting equity |
+| Live minimum | live mode refuses to start under $100 equity |
 | Minimum R:R | 1:4, and at least 2.5 after fees |
 | Fee gate | fees may take at most 20% of the move to target (target at least 5 round trips) |
 | Equity floor | $50, or half the starting equity if that is smaller |
 
-The weekly limit was not part of the change that raised the daily one, so it
-is now the tighter of the two. A day that loses 8% or more halts trading until
-the next week, and the 10% daily limit only acts alone when the week is
-already in profit. Raise `WEEKLY_LOSS_LIMIT_PCT` if that is not what you want.
+These were tightened on 2026-12-14 (from 3% risk, 10% daily, 8% weekly)
+because no strategy has passed the research gates. Default leverage is 5x.
 
-For a $10 account at 10x:
-
-```bash
-MAYA_START_EQUITY=10 MAYA_SIZING_MODE=risk_pct MAYA_RISK_PER_TRADE_PCT=3 \
-MAYA_LEVERAGE=10 python -m maya
-```
-
-`risk_pct` sizes each trade as `(equity x 3%) / stop distance`, so a 0.5% stop
-gives a $60 position and anything tighter than 0.3% is capped at $100.
-Hyperliquid rejects orders under $10 notional, which a $10 account clears at
-any stop tighter than 3%.
-
-Fees are the hard part at this size. A $100 round trip costs about $0.10 at
-Binance taker rates and up to $0.26 through MetaMask, against $0.30 of risk.
-Maya logs a `fee drag` warning whenever a round trip costs more than 1% of
-equity. The warning does not block the trade; the fee gate above is what
-rejects trades that fees would eat.
+A $10 account can still run in sim, paper or testnet to learn the system, but
+live mode refuses it. At 0.5% risk a $10 account risks $0.05 a trade, and one
+round trip through MetaMask costs up to 0.26% of notional, so fees take most
+of every trade's risk. Fund at least $100 before going live, and only after
+something passes the gates in the README.
 
 ### Profit protection
 
@@ -528,7 +515,7 @@ id, setup, direction, a reason code and one sentence. The codes are
 
 Before each entry the `learning` node (Mentor) looks up past trades of the
 same setup and direction whose confluence factors overlap by at least 75%.
-With five or more such trades and a win rate under 20%, it drops the entry and
+With twenty or more such trades and a win rate under 20%, it drops the entry and
 logs why. It runs before the risk layer, cannot approve or size anything, and
 `MAYA_LESSONS_VETO_ENABLED=false` turns it off. Its effect on results has not
 been measured.
@@ -1074,9 +1061,10 @@ python -m maya.backtest.monte_carlo --compound --days 252     # annual path inst
 python -m maya.backtest.monte_carlo --json                    # machine-readable
 ```
 
-### A $10 account under the current limits
+### A $10 account under the old limits
 
-Re-run on 2026-11-16 with the current `RiskLimits` (10x, 10 trades a day, 10%
+These figures predate the 2026-12-14 tightening and have not been re-run.
+Run on 2026-11-16 with the `RiskLimits` of the time (10x, 10 trades a day, 10%
 daily halt, 8% weekly halt, 10x notional cap):
 
 ```bash

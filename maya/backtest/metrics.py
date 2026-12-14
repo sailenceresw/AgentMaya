@@ -33,6 +33,10 @@ class BacktestMetrics:
     maker: dict | None = None
 
     @property
+    def recovery_needed_pct(self) -> float | None:
+        return recovery_needed_pct(self.max_drawdown_pct)
+
+    @property
     def gross_pnl_usdt(self) -> float:
         return round(self.total_pnl_usdt + self.total_fees, 2)
 
@@ -50,6 +54,27 @@ class BacktestMetrics:
             "sharpe > 1.0 (annualized)": self.sharpe_annualized > 1.0,
             "trades >= 200": self.trades >= 200,
         }
+
+
+def breakeven_win_rate_pct(avg_win: float, avg_loss: float) -> float | None:
+    """Share of decided trades that must win for net PnL to be zero.
+
+    ``avg_loss`` is a positive amount. None until there is at least one win
+    and one loss, because the ratio says nothing with one side missing.
+    """
+    if avg_win <= 0 or avg_loss <= 0:
+        return None
+    return avg_loss / (avg_win + avg_loss) * 100
+
+
+def recovery_needed_pct(drawdown_pct: float) -> float | None:
+    """Gain needed to regain the peak after a drawdown (20% down needs 25%).
+
+    None at 100% or more: there is nothing left to compound.
+    """
+    if drawdown_pct >= 100:
+        return None
+    return drawdown_pct / (100 - drawdown_pct) * 100
 
 
 def _max_drawdown_pct(equity_series: list[float]) -> float:

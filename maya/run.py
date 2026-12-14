@@ -11,7 +11,7 @@ import time
 
 from loguru import logger
 
-from maya.config import RunMode, Settings, get_settings
+from maya.config import RiskLimits, RunMode, Settings, get_settings
 from maya.data.ingestion import build_feed
 from maya.graph import build_graph
 from maya.journal.store import TradeJournal
@@ -53,6 +53,15 @@ def _guard_live(settings: Settings) -> None:
         return
     if settings.uses_real_orders and not (settings.binance_api_key and settings.binance_api_secret):
         logger.critical("Mode {} needs BINANCE_API_KEY/SECRET. Aborting.", settings.mode.value)
+        sys.exit(2)
+
+
+def _guard_min_live_equity(settings: Settings, equity: float) -> None:
+    """Refuse real money on an account too small to pay its own fees."""
+    if settings.mode is RunMode.LIVE and equity < RiskLimits.MIN_LIVE_EQUITY_USDT:
+        logger.critical("Live equity ${:.2f} is under the ${:.0f} minimum: fees would "
+                        "take most of each trade's risk. Refusing to trade real money.",
+                        equity, RiskLimits.MIN_LIVE_EQUITY_USDT)
         sys.exit(2)
 
 
@@ -116,6 +125,13 @@ def _startup_reconciliation(settings: Settings) -> float:
                 settings.symbol, report.open_positions, report.open_orders,
             )
             sys.exit(2)
+        # Live trades the venue's balance, never the config default: an empty
+        # or unreadable account used to fall through to start_equity ($1000)
+        # and pass the minimum-equity guard. Report it as 0 so the guard sees it.
+        if settings.mode is RunMode.LIVE and not (report.usdt_balance or 0) > 0:
+            logger.warning("Live venue balance is {}; treating equity as $0.",
+                           report.usdt_balance)
+            return 0.0
         if report.usdt_balance is not None and report.usdt_balance > 0:
             logger.info("Seeding equity from exchange balance: ${:.2f} "
                         "(config default was ${:.2f})",
@@ -176,6 +192,7 @@ def main() -> None:
         logger.warning("Running in {} mode.", settings.mode.value)
 
     equity = _startup_reconciliation(settings)
+    _guard_min_live_equity(settings, equity)
     now_ts = int(time.time() * 1000)
 
     journal = TradeJournal()
@@ -254,6 +271,9 @@ def _report(nodes: TradingNodes, journal: TradeJournal, processed: int) -> None:
         logger.info("Profit factor     : {}", _pf(run["profit_factor"]))
         logger.info("Total PnL         : ${}", run["total_pnl_usdt"])
         logger.info("Expectancy/trade  : ${}", run["expectancy"])
+        if run["breakeven_win_rate"] is not None:
+            logger.info("Payoff ratio      : {} (breakeven win rate {}%)",
+                        run["payoff_ratio"], run["breakeven_win_rate"])
         logger.info("Total fees        : ${}", run["total_fees"])
     else:
         logger.info("No trades were taken in this run.")

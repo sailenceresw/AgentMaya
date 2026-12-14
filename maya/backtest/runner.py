@@ -105,6 +105,8 @@ def _print_report(m: BacktestMetrics, start: str, end: str) -> None:
     logger.info("Total PnL         : ${:.2f} (${:.2f} -> ${:.2f})",
                 m.total_pnl_usdt, m.start_equity, m.end_equity)
     logger.info("Max drawdown      : {:.2f}%", m.max_drawdown_pct)
+    if m.recovery_needed_pct is not None:
+        logger.info("Gain to recover   : {:.2f}%", m.recovery_needed_pct)
     logger.info("Sharpe (annual)   : {:.2f}", m.sharpe_annualized)
     logger.info("Expectancy/trade  : ${:.2f}", m.expectancy)
     logger.info("--- Spec 14.1 backtesting gate ---")
