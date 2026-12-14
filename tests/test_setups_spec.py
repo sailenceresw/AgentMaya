@@ -47,6 +47,16 @@ def test_range_needs_the_full_lookback():
     assert sig.range_high is None
 
 
+def test_avg_volume_excludes_the_current_candle():
+    """Including this bar understated volume spikes used by setups and confluence."""
+    proc = SignalProcessor("BTCUSDT")
+    for i in range(10):
+        proc.process(Candle(i * 60_000, 100, 101, 99, 100, 100.0))
+    sig = proc.process(Candle(10 * 60_000, 100, 101, 99, 100, 400.0))
+    assert sig.avg_volume == pytest.approx(100.0)
+    assert sig.volume == 400.0
+
+
 # -- compression breakout ---------------------------------------------------------- #
 def test_compression_breakout_fires_on_a_clean_breakout():
     """Regression: stop at mid-range with a 2x-range target capped R:R at

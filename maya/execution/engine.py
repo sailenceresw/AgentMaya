@@ -225,16 +225,22 @@ class ExecutionEngine:
 
             # Check SL / TP against the stop as it stands at candle open
             # (conservative: stop checked before target on the same bar).
+            # Gaps: if the bar opens through the level, fill at the open —
+            # filling at the stop/TP after a gap understated adverse exits.
             if pos.direction == "long":
                 if candle.low <= pos.stop_loss:
-                    return self._close(pos.stop_loss, candle.timestamp, "stop_loss")
+                    fill = candle.open if candle.open < pos.stop_loss else pos.stop_loss
+                    return self._close(fill, candle.timestamp, "stop_loss")
                 if candle.high >= pos.take_profit:
-                    return self._close(pos.take_profit, candle.timestamp, "take_profit")
+                    fill = candle.open if candle.open > pos.take_profit else pos.take_profit
+                    return self._close(fill, candle.timestamp, "take_profit")
             else:
                 if candle.high >= pos.stop_loss:
-                    return self._close(pos.stop_loss, candle.timestamp, "stop_loss")
+                    fill = candle.open if candle.open > pos.stop_loss else pos.stop_loss
+                    return self._close(fill, candle.timestamp, "stop_loss")
                 if candle.low <= pos.take_profit:
-                    return self._close(pos.take_profit, candle.timestamp, "take_profit")
+                    fill = candle.open if candle.open < pos.take_profit else pos.take_profit
+                    return self._close(fill, candle.timestamp, "take_profit")
 
             self._protect_profit(pos, candle)
 

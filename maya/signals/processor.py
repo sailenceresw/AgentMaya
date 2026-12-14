@@ -90,8 +90,10 @@ class SignalProcessor:
         atr_value = osc.atr(candles, ATR_LENGTH)
         matches = pat.detect_patterns(candles)
 
-        vols = np.array([c.volume for c in candles])
-        avg_volume = float(vols.mean()) if len(vols) else candle.volume
+        # Prior candles only — including this bar's volume in the average
+        # understated spikes (setup gates and confluence both compare against it).
+        prior_vols = [c.volume for c in candles[:-1]]
+        avg_volume = float(np.mean(prior_vols)) if prior_vols else candle.volume
         # Prior candles only — this one may be the breakout.
         prior = candles[-COMPRESSION_LOOKBACK - 1:-1]
         range_high = range_low = None

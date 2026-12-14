@@ -328,6 +328,19 @@ def test_profit_protection_numbers_come_from_config():
     assert engine.position.stop_loss == pytest.approx(102.2 * 0.995)
 
 
+def test_stop_fill_uses_open_when_bar_gaps_through_the_level():
+    """Filling at the stop after a gap understated the loss versus live."""
+    engine = _open()
+    result = engine.manage(_bar(1, 99.0, 99.2, 98.5, 98.8))  # opens below SL 99.5
+    assert result.reason == "stop_loss" and result.exit_price == 99.0
+
+
+def test_target_fill_uses_open_when_bar_gaps_through_tp():
+    engine = _open()
+    result = engine.manage(_bar(1, 104.5, 105.0, 104.2, 104.8))  # opens above TP 104
+    assert result.reason == "take_profit" and result.exit_price == 104.5
+
+
 # -- lessons ---------------------------------------------------------------- #
 def _closed(journal, ts, result="loss", confluences=None, direction="long",
             reason="stop_loss", minutes=30, pnl=None, fees=0.1):

@@ -13,9 +13,9 @@ Run directly:
     MAYA_BACKTEST_START=2025-01-01 MAYA_BACKTEST_END=2025-12-31 \\
     python -m maya.backtest.runner
 
-See ``maya/backtest/data_loader.py`` for an important caveat: backtest
-trades are volume-shape reconstructions, not real historical tick data, so
-CVD/absorption signals here are an approximation.
+Historical klines carry Binance taker-buy volume (see
+``maya/backtest/data_loader.py``), so CVD in a backtest is real order flow
+unless a legacy cache without that column forces tick reconstruction.
 """
 from __future__ import annotations
 
@@ -112,9 +112,8 @@ def _print_report(m: BacktestMetrics, start: str, end: str) -> None:
     for criterion, ok in gate.items():
         logger.info("  [{}] {}", "PASS" if ok else "FAIL", criterion)
     logger.info("Overall           : {}", "GO" if all(gate.values()) else "NO-GO")
-    logger.warning("Reminder: signal data is reconstructed, not real historical "
-                   "ticks — see maya/backtest/data_loader.py docstring. Treat this "
-                   "as directional, not a guaranteed live forecast.")
+    logger.warning("Reminder: bar-based fills still approximate live slippage; "
+                   "treat results as directional, not a guaranteed live forecast.")
 
 
 def main() -> None:
