@@ -181,10 +181,23 @@ run. A pass then has to hold on the newest 120 days, which are read once.
 | `cvd_reversion_strong_hold4_maker` | 36797 | −2.86 bps | −8.82 | — | FAIL |
 | `cvd_reversion_strong_hold16_maker` | 36789 | −3.28 bps | −4.91 | — | FAIL |
 | `cvd_reversion_extreme_hold4_maker` | 1264 | −3.90 bps | −3.43 | — | FAIL |
-| `cvd_reversion_strong_1h_maker` | 2824 | −1.86 bps | −1.74 | — | FAIL (closest) |
+| `cvd_reversion_strong_1h_maker` | 2824 | −1.86 bps | −1.74 | — | FAIL |
 | `cvd_reversion_strong_1h_hold4_maker` | — | −4.77 bps | −2.16 | — | FAIL |
 | `mean_revert_setups_15m` | 252 | −8.58 bps | −1.20 | — | FAIL |
 | `maker_cvd_reversion` | 169 | −16.47 bps | −2.15 | — | FAIL (adverse selection) |
+| `ts_mom_sma48_1h_hold24_taker` | 1821 | −8.52 bps | −1.02 | — | FAIL |
+| `ts_mom_sma168_1h_hold24_taker` | 1806 | −12.60 bps | −1.50 | — | FAIL |
+| `ts_mom_ret168_1h_hold24_taker` | 1803 | −10.03 bps | −1.21 | — | FAIL |
+| `donchian_breakout_48_1h_hold24_taker` | 844 | −18.03 bps | −1.48 | — | FAIL |
+| `xs_mom_ret24_1h_hold24_taker` | 607 | −8.62 bps | −1.57 | — | FAIL |
+| `atr_compress_breakout_1h_hold12_maker` | 105 | −4.34 bps | −0.18 | — | FAIL |
+| `funding_carry_8h_maker` | 3369 | −0.52 bps | −0.15 | — | FAIL |
+| `funding_extreme_carry_8h_maker` | 925 | −6.91 bps | −1.05 | — | FAIL |
+| `atr_compress_breakout_15m_hold48_maker` | 517 | +2.56 bps | +0.24 | — | FAIL (t / sign) |
+| `ts_mom_ret720_1h_hold168_taker` | 246 | +62.83 bps | +1.10 | — | FAIL (t / sign) |
+| `fade_donchian_48_1h_hold24_taker` | 844 | −1.97 bps | −0.16 | — | FAIL |
+| `ts_mom_ret720_1h_hold168_maker` | 156 | +130.71 bps | +1.89 | — | FAIL (closest; t) |
+| `ts_mom_funding_align_720_168_maker` | 66 | −16.84 bps | −0.16 | — | FAIL |
 | `baseline_1m_setups` | | | | | not run |
 | `mtf_bias_filter` | | | | | not run |
 | `cvd_flip` | | | | | not run |
@@ -192,9 +205,40 @@ run. A pass then has to hold on the newest 120 days, which are read once.
 | `kronos_small_15m` | | | | | not run (needs Kronos) |
 | `mtf_15s_trigger` | | | | | blocked: needs trade-level history |
 
-**Eleven research tests run; zero passes; holdout unused.** Gross mean-reversion
-exists (~0.3–2 bps) but is smaller than maker (~4 bps) or taker (~10 bps)
-round-trip cost. Post-only fills showed adverse selection. No edge after fees.
+**Thirty-two research tests run; zero passes; holdout unused.** CVD scalping
+and short-horizon momentum lose to fees. Monthly TS momentum on Binance
+(`ts_mom_ret720_1h_hold168_maker`) has a positive point estimate (~+131 bps
+net) but **fails the Bonferroni t-gate**. Funding on BTC/ETH/SOL is too small
+vs costs.
+
+### Hyperliquid venue (`--source hyperliquid`)
+
+Research candles now load from `api.hyperliquid.xyz` (`candleSnapshot` /
+`fundingHistory`). Public retention is ~7 months of 1h bars (not 24 months).
+HL fee presets: `hl_sdk` ≈ 6 bps RT (no builder), `hl_mm` ≈ 26 bps RT (builder
+cap). Closest HL run: `hl_ts_mom_sma48_1h_hold24_sdk` **+29.4 bps net**, t
++2.11 — still FAIL. MetaMask builder fees wipe the same signal
+(`hl_ts_mom_ret168_1h_hold24_mm` −2.6 bps). No HL pass; holdout unused.
+
+### Daily / weekly literature edges (`--source robotwealth`)
+
+Robot Wealth Binance USD-M **daily** panel (2019-09 → 2024-02, 264 perps).
+External surveys (e.g. Treo: 0/114 minute and 0/900 hour settings passed after
+fees) say only slow multi-coin / funding approaches survive. Measured here:
+
+| Hypothesis | Trades | Net | t | Sign | Result |
+|---|---:|---:|---:|---:|---|
+| `xs_funding_rank_weekly_taker` | 191 | +2.7 bps | +0.09 | 5/8 | FAIL |
+| `btc_trend_mom_daily_taker` | 120 | +142 bps | +1.81 | 4/8 | FAIL |
+| `breakout_20d_daily_taker` | 226 | **+190 bps** | +1.77 | **6/8** | FAIL (t-gate) |
+| `spot_perp_funding_carry` | — | — | — | — | blocked (needs spot) |
+
+**Thirty-five research tests; zero passes; holdout unused.** Best point
+estimate is daily Donchian breakout, still below the Bonferroni t threshold
+(~3.2 after this many tests). There is **no 2010 price history in this repo**
+(crypto perps begin ~2019); `tools/sim_results.json` is a Monte Carlo of
+assumed win rates, not Hyperliquid testnet fills. README still records the
+HL SDK path as **not run against the venue**.
 
 What was added alongside the harness, all off by default unless noted:
 

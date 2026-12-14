@@ -84,7 +84,16 @@ MAKER = CostModel("maker", fee_bps_per_side=2.0, slippage_bps_per_side=0.0,
 # paper broker). Same maker fee, no second haircut on top.
 MAKER_FILLED = CostModel("maker_filled", fee_bps_per_side=2.0, slippage_bps_per_side=0.0)
 
-PRESETS: dict[str, CostModel] = {m.name: m for m in (TAKER, MAKER, MAKER_FILLED)}
+# Hyperliquid SDK path (no MetaMask builder): limit entry 1.5bps + trigger
+# exit 4.5bps ≈ 6bps round trip. Modelled as 3bps/side so the harness stays
+# symmetric; see ``maya.fees``.
+HL_SDK = CostModel("hl_sdk", fee_bps_per_side=3.0, slippage_bps_per_side=0.0)
+# Hyperliquid via MetaMask: same exchange legs plus up to 10bps builder each
+# side → ~26bps round trip at the cap.
+HL_MM = CostModel("hl_mm", fee_bps_per_side=13.0, slippage_bps_per_side=0.0)
+
+PRESETS: dict[str, CostModel] = {
+    m.name: m for m in (TAKER, MAKER, MAKER_FILLED, HL_SDK, HL_MM)}
 
 
 def custom(fee_bps_per_side: float, slippage_bps_per_side: float,

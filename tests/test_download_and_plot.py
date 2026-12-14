@@ -62,3 +62,36 @@ def test_empty_curve_is_refused():
 
     with pytest.raises(ValueError):
         save_equity_plot(compute_metrics({}, [], 1000.0), "x.png")
+
+
+def test_import_funding_vision_refuses_partial_months(monkeypatch):
+    """A missing month must raise — not write an incomplete cache as success."""
+    import io
+
+    months = ["2024-08", "2024-09", "2024-10"]
+
+    def fake_urlopen(url, timeout=60):  # noqa: ARG001
+        if "2024-09" in url:
+            raise TimeoutError("simulated")
+
+        class Resp:
+            def read(self):
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w") as zf:
+                    zf.writestr(
+                        "f.csv",
+                        "fundingTime,fundingRate\n1722470400000,0.0001\n")
+                return buf.getvalue()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        return Resp()
+
+    monkeypatch.setattr("maya.data.download.urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr(download, "_months_covering", lambda s, e: months)
+    with pytest.raises(RuntimeError, match="incomplete funding vision"):
+        download.import_funding_vision("BTCUSDT", "2024-08-10", "2024-10-01")

@@ -49,6 +49,10 @@ class Hypothesis:
     cost: str = "taker"
     # Bar size the generator expects. The CLI loads this unless told otherwise.
     timeframe: str = "15m"
+    # Data source the generator was declared against (binance / hyperliquid /
+    # robotwealth). Empty means any source is fine. The CLI refuses a mismatch
+    # so a daily funding panel is never scored on kline taker-buy volume.
+    required_source: str = ""
     # Set when the hypothesis is declared but cannot be tested yet, with the
     # reason. A blocked hypothesis is refused before anything runs, so it
     # writes no registry row and does not raise the threshold.
