@@ -313,7 +313,12 @@ class ExecutionEngine:
             fav = (candle.close - pos.entry_price) / pos.entry_price
             if not long:
                 fav = -fav
-            if fav < self.settings.profit_lock_trigger_pct / 100.0:
+            one_r = abs(pos.entry_price - (pos.initial_stop_loss or pos.stop_loss))
+            if one_r > 0:
+                trigger = self.settings.profit_lock_trigger_r * one_r / pos.entry_price
+            else:
+                trigger = self.settings.profit_lock_trigger_pct / 100.0
+            if fav < trigger:
                 return self._trail(pos, candle)
             fee_offset = pos.entry_price * self.fees.worst_round_trip(self.order_type)
             lock = pos.entry_price + fee_offset if long else pos.entry_price - fee_offset

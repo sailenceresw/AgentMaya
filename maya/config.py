@@ -95,9 +95,14 @@ class Settings(BaseSettings):
     leverage: int = 10
 
     # -- profit protection -------------------------------------------------- #
-    # Once price has moved this far in favour (percent of entry, on a close),
-    # the stop goes to entry plus the round-trip fees, so a reversal from
-    # there costs nothing. A stop only ever moves towards profit.
+    # Once a close is this many initial-stop distances (R) in favour, the stop
+    # goes to entry plus round-trip fees. Flat percent used to arm at ~1R on
+    # tight stops while the entry gate assumed a full 4R+ target — that
+    # truncated the winners the fee gate had counted on. A stop only ever
+    # moves towards profit.
+    profit_lock_trigger_r: float = 3.0
+    # Fallback only when initial stop distance is missing/zero (should not
+    # happen in normal trades). Prefer profit_lock_trigger_r.
     profit_lock_trigger_pct: float = 0.6
     # What happens after the lock:
     # "off": nothing. The trade runs to its target or back to the lock. This
@@ -415,8 +420,8 @@ class Settings(BaseSettings):
             raise ValueError(f"profit_trail_mode={v!r} must be 'off', 'pct' or 'r'")
         return v
 
-    @field_validator("profit_lock_trigger_pct", "profit_trail_pct", "profit_trail_r",
-                     "profit_trail_start_r")
+    @field_validator("profit_lock_trigger_pct", "profit_lock_trigger_r",
+                     "profit_trail_pct", "profit_trail_r", "profit_trail_start_r")
     @classmethod
     def _profit_protection_positive(cls, v: float) -> float:
         if v <= 0:
