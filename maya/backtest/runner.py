@@ -97,6 +97,13 @@ def run_backtest(settings: Settings, candles: Iterator[Candle],
     return metrics
 
 
+def _opt(value: float | None, suffix: str = "") -> str:
+    """A metric that is undefined (no losses, wiped account) prints as n/a."""
+    if value is None:
+        return "n/a"
+    return f"{value:.2f}{suffix}"
+
+
 def _print_report(m: BacktestMetrics, start: str, end: str) -> None:
     logger.info("=== Backtest Report: {} -> {} ===", start, end)
     logger.info("Trades            : {}", m.trades)
@@ -105,6 +112,9 @@ def _print_report(m: BacktestMetrics, start: str, end: str) -> None:
     logger.info("Total PnL         : ${:.2f} (${:.2f} -> ${:.2f})",
                 m.total_pnl_usdt, m.start_equity, m.end_equity)
     logger.info("Max drawdown      : {:.2f}%", m.max_drawdown_pct)
+    logger.info("Payoff ratio      : {}", _opt(m.payoff_ratio))
+    logger.info("Breakeven win rate: {}", _opt(m.breakeven_win_rate, "%"))
+    logger.info("Gain to recover   : {}", _opt(m.recovery_gain_pct, "%"))
     logger.info("Sharpe (annual)   : {:.2f}", m.sharpe_annualized)
     logger.info("Expectancy/trade  : ${:.2f}", m.expectancy)
     logger.info("--- Spec 14.1 backtesting gate ---")

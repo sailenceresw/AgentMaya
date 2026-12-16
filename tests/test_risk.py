@@ -2,16 +2,19 @@
 import pytest
 
 from maya.check_connection import (
+    ConnectionReport,
     _extract_balance,
     _extract_orders,
     _extract_positions,
     _extract_price,
     _extract_server_time,
+    flag_undersized_live,
     run_diagnostics,
 )
-from maya.config import RiskLimits, RunMode, Settings
+from maya.config import RiskLimits, RunMode, Settings, Venue, refuse_live_equity
 from maya.risk.manager import RiskManager, SystemState
-from maya.risk.sizing import calculate_position_notional
+from maya.run import _startup_reconciliation
+from maya.risk.sizing import calculate_margin_notional, calculate_position_notional, max_risk_usd
 from maya.strategy.models import TradeIntent
 
 
@@ -26,9 +29,13 @@ def test_position_sizing_caps_at_notional_limit():
 
 
 def test_position_sizing_uses_fixed_usd_risk():
+    # $1000 equity: the 1% cap ($10) is tighter than the $20 ceiling.
+    # 5% stop -> notional = 10 / 0.05 = 200.
     notional = calculate_position_notional(1000, RiskLimits.MAX_RISK_PER_TRADE_USD, entry=100, sl=95)
-    # risk = $20; sl distance = 5% => notional = 400
-    assert abs(notional - 400) < 1e-6
+    assert abs(notional - 200) < 1e-6
+    # Above $2000 the $20 ceiling is the tighter one. 5% stop, $20 risk -> $400.
+    large = calculate_position_notional(3000, RiskLimits.MAX_RISK_PER_TRADE_USD, entry=100, sl=95)
+    assert abs(large - 400) < 1e-6
 
 
 def _intent(rr=5.0, take_profit_1=120, stop_loss=99):
@@ -91,19 +98,20 @@ def test_margin_sizing_gives_margin_times_leverage():
 
 def test_margin_sizing_still_respects_the_per_trade_risk_ceiling():
     """Sizing by margin means the stop distance decides the loss, so a wide
-    stop must be clamped by MAX_RISK_PER_TRADE_USD — otherwise a '$20 trade'
-    could lose far more than $20."""
-    from maya.risk.sizing import calculate_margin_notional
-
-    # 50% stop: $20 x 20x = $400 notional would risk $200, way over the $20 cap.
+    stop must be clamped by the per-trade ceiling (1% of equity or $20) —
+    otherwise a '$20 trade' could lose far more than that."""
+    # 50% stop: $20 x 20x = $400 notional would risk $200. On $1000 the 1%
+    # cap ($10) is tighter than the $20 ceiling, and both must hold.
     notional = calculate_margin_notional(1000, 20.0, 20, entry=100, sl=50)
-    assert notional * 0.5 <= RiskLimits.MAX_RISK_PER_TRADE_USD + 1e-9
+    assert notional * 0.5 <= max_risk_usd(1000) + 1e-9
 
 
 def test_risk_sizing_mode_still_available():
-    rm = RiskManager(Settings(mode=RunMode.SIM, start_equity=1000, leverage=10,
+    # $5000 so the $20 risk request is under the 1% cap ($50). The point of
+    # the test is that risk mode follows the stop, not margin x leverage.
+    rm = RiskManager(Settings(mode=RunMode.SIM, start_equity=5000, leverage=10,
                               sizing_mode="risk", risk_per_trade_usd=20.0,
-                              min_roi_pct=25.0), 1000)
+                              min_roi_pct=25.0), 5000)
     decision = rm.screen(_intent(rr=5.0, take_profit_1=103, stop_loss=99.5), now_ts=0)
     # 0.5% stop, $20 risk -> $4000 notional: derived from the stop, not margin.
     # (A 0.5% stop so the prices really are ~5:1 after fees, as rr=5.0 claims.)
@@ -124,9 +132,90 @@ def test_rejects_when_halted():
     assert rm.screen(_intent(), now_ts=0).approved is False
 
 
+def test_four_percent_day_halts_on_the_daily_limit_only():
+    """3% daily, 6% weekly: one 4% day is a daily halt, not a weekly one."""
+    rm = RiskManager(_settings(), 1000)
+    rm.check_kill_switch(0)
+    rm.on_trade_closed(-40.0, 0)
+    assert rm.account.state is SystemState.HALTED
+    reasons = " ".join(rm.account.halt_reasons)
+    assert "daily loss limit" in reasons
+    assert "weekly loss limit" not in reasons
+
+
+def test_live_equity_under_100_is_refused():
+    live = Settings(mode=RunMode.LIVE, live_confirm="I_UNDERSTAND_THE_RISK",
+                    binance_api_key="k", binance_api_secret="s", start_equity=1000)
+    assert refuse_live_equity(live, 99.99)
+    assert refuse_live_equity(live, 100.0) is None
+    assert refuse_live_equity(live, 0.0)
+    assert refuse_live_equity(live, None)  # unread balance is not a known $1000
+    dry = Settings(mode=RunMode.LIVE, venue=Venue.HYPERLIQUID, perps_dry_run=True,
+                   live_confirm="I_UNDERSTAND_THE_RISK", start_equity=10)
+    assert refuse_live_equity(dry, 0.0) is None  # MetaMask broker never submits
+    sdk = Settings(mode=RunMode.LIVE, venue=Venue.HYPERLIQUID, hl_broker="sdk",
+                   perps_dry_run=True, live_confirm="I_UNDERSTAND_THE_RISK",
+                   start_equity=10)
+    assert refuse_live_equity(sdk, 50.0)  # the SDK ignores the dry-run flag
+    assert refuse_live_equity(Settings(mode=RunMode.TESTNET, start_equity=10), 10.0) is None
+    assert refuse_live_equity(Settings(mode=RunMode.SIM, start_equity=10), 10.0) is None
+
+    report = ConnectionReport(ok=True, mode="live", symbol="BTCUSDT", usdt_balance=50.0)
+    flag_undersized_live(report, live)
+    assert not report.ok and "under $100" in report.errors[0]
+
+    missing = ConnectionReport(ok=True, mode="live", symbol="BTCUSDT")
+    flag_undersized_live(missing, live)
+    assert not missing.ok and "could not be read" in missing.errors[0]
+
+    exactly = ConnectionReport(ok=True, mode="live", symbol="BTCUSDT", usdt_balance=100.0)
+    flag_undersized_live(exactly, live)
+    assert exactly.ok and not exactly.errors
+
+
+def test_live_start_refuses_a_reported_balance_under_100(monkeypatch):
+    def fake(_settings):
+        return ConnectionReport(ok=True, mode="live", symbol="BTCUSDT", usdt_balance=80.0)
+
+    monkeypatch.setattr("maya.check_connection.run_diagnostics", fake)
+    settings = Settings(mode=RunMode.LIVE, live_confirm="I_UNDERSTAND_THE_RISK",
+                        binance_api_key="k", binance_api_secret="s", start_equity=1000)
+    with pytest.raises(SystemExit) as exc:
+        _startup_reconciliation(settings)
+    assert exc.value.code == 2
+
+
+def test_live_start_does_not_invent_equity_when_the_balance_is_missing(monkeypatch):
+    """A Binance response with no USDT row used to seed MAYA_START_EQUITY."""
+    def fake(_settings):
+        return ConnectionReport(ok=True, mode="live", symbol="BTCUSDT", usdt_balance=None)
+
+    monkeypatch.setattr("maya.check_connection.run_diagnostics", fake)
+    settings = Settings(mode=RunMode.LIVE, live_confirm="I_UNDERSTAND_THE_RISK",
+                        binance_api_key="k", binance_api_secret="s", start_equity=1000)
+    with pytest.raises(SystemExit) as exc:
+        _startup_reconciliation(settings)
+    assert exc.value.code == 2
+
+
+def test_two_exact_daily_loss_days_do_not_trip_the_week():
+    """Each day is measured from that day's open, so 3% then 3% is ~5.9%
+    on the week, under the 6% weekly limit."""
+    rm = RiskManager(_settings(), 1000)
+    rm.check_kill_switch(0)
+    rm.on_trade_closed(-30.0, 0)
+    assert rm.account.state is SystemState.HALTED
+    rm.check_kill_switch(86_400_000)
+    assert rm.account.state is SystemState.RUNNING
+    rm.on_trade_closed(-970 * 0.03, 86_400_000)
+    reasons = " ".join(rm.account.halt_reasons)
+    assert "daily loss limit" in reasons
+    assert "weekly loss limit" not in reasons
+
+
 def test_daily_loss_limit_triggers_halt():
     rm = RiskManager(_settings(), 1000)
-    rm.account.equity = 1000 * (1 - 0.11)  # -11% > 10% daily limit
+    rm.account.equity = 1000 * (1 - 0.11)  # -11% clears both the 3% daily and 6% weekly limits
     rm.check_kill_switch(now_ts=0)
     assert rm.account.state is SystemState.HALTED
 
@@ -274,9 +363,10 @@ def test_daily_loss_halt_lifts_on_the_next_day():
     the wrong name."""
     rm = RiskManager(_settings(), equity=1000)
     rm.check_kill_switch(0)                 # anchor the period
-    # The weekly limit (8%) is tighter than the daily one (10%), so a daily
-    # halt can only be seen on its own when the week is already in profit:
-    # the day starts at 1200 against a week that started at 1000.
+    # -10.8% on the day also exceeds the 6% weekly limit if the week started
+    # at the same equity, and a weekly halt would not lift tomorrow. The day
+    # starts at 1200 against a week that started at 1000, so only the daily
+    # limit fires.
     rm.account.equity = rm.account.day_start_equity = 1200.0
     rm.on_trade_opened()
     rm.on_trade_closed(-130.0, 0)           # -10.8% on the day, week still +7%

@@ -47,9 +47,13 @@ def save_equity_plot(metrics: BacktestMetrics, path: str, title: str = "") -> No
     verdict = "GO" if all(metrics.passes_gate().values()) else "NO-GO"
     ret = (metrics.end_equity - start) / start * 100 if start else 0.0
     head = f"{title} — " if title else "Maya backtest — "
+    payoff = "n/a" if metrics.payoff_ratio is None else f"{metrics.payoff_ratio:.2f}"
+    be = "n/a" if metrics.breakeven_win_rate is None else f"{metrics.breakeven_win_rate:.1f}%"
+    recover = "n/a" if metrics.recovery_gain_pct is None else f"{metrics.recovery_gain_pct:.1f}%"
     ax1.set_title(
         f"{head}{metrics.trades} trades · return {ret:.1f}% · PF {pf} · "
         f"fees ${metrics.total_fees:.2f} · maxDD {metrics.max_drawdown_pct:.1f}% · "
+        f"payoff {payoff} · BE {be} · recover {recover} · "
         f"Sharpe {metrics.sharpe_annualized:.2f} · {verdict}", fontsize=10)
 
     ax2.fill_between(ts, -dd, 0, color="#d62728", alpha=0.4)

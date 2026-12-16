@@ -637,9 +637,13 @@ def render_report(params: SimParams, result: SimResult, summary: dict,
     # -- risk architecture -------------------------------------------------- #
     out.append(_rule("HOW OFTEN THE RISK LIMITS FIRED", g))
     if params.enforce_risk_limits:
-        out.append(_row("Days cut by 3% daily loss", f"{result.pct_days_halted_daily_loss:.2f}%"))
+        out.append(_row(
+            f"Days cut by {RiskLimits.DAILY_LOSS_LIMIT_PCT:g}% daily loss",
+            f"{result.pct_days_halted_daily_loss:.2f}%"))
         out.append(_row("Days ended by cooldown", f"{result.pct_days_ended_by_cooldown:.2f}%"))
-        out.append(_row("Weeks cut by 8% kill switch", f"{result.pct_weeks_halted_weekly_loss:.2f}%"))
+        out.append(_row(
+            f"Weeks cut by {RiskLimits.WEEKLY_LOSS_LIMIT_PCT:g}% weekly loss",
+            f"{result.pct_weeks_halted_weekly_loss:.2f}%"))
         out.append(_row("Runs hitting the equity floor", f"{result.pct_sims_hitting_equity_floor:.2f}%"))
     else:
         out.append("  (disabled — these limits were not simulated)")

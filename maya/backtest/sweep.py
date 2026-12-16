@@ -4,7 +4,7 @@ Runs the standard backtester — the real LangGraph pipeline, the real risk
 manager with its fee-aware gate, and the venue's real fee model — over every
 ``symbol x timeframe`` pair and prints one row each:
 
-    symbol   tf   trades  win%   PF   gross$   fees$  net$  fees/gross  maxDD%  verdict
+    symbol   tf   trades  win%   PF   gross$   fees$  net$  fees/gross  maxDD%  payoff  BE%  rec%  verdict
 
 Data is Binance USD-M's public klines (free, no key, real taker-buy volume),
 cached to ``data/`` so re-runs are instant.
@@ -104,20 +104,30 @@ def _plot(metrics: BacktestMetrics, plot_dir: str, symbol: str, tf: str,
         logger.warning("no chart for {} {}: {}", symbol, tf, exc)
 
 
+def _cell(value: float | None, width: int, spec: str) -> str:
+    if value is None:
+        return f"{'n/a':>{width}}"
+    return f"{value:{spec}}"
+
+
 def format_rows(rows: list[SweepRow]) -> str:
     out = [f"{'symbol':<12}{'tf':<5}{'trades':>7}{'win%':>7}{'PF':>6}{'gross$':>10}"
-           f"{'fees$':>9}{'net$':>10}{'fees/gross':>11}{'maxDD%':>8}  verdict"]
+           f"{'fees$':>9}{'net$':>10}{'fees/gross':>11}{'maxDD%':>8}"
+           f"{'payoff':>8}{'BE%':>7}{'rec%':>7}  verdict"]
     for r in rows:
         m = r.metrics
         if m is None:
-            out.append(f"{r.symbol:<12}{r.timeframe:<5}{'':>68}  {r.verdict}")
+            out.append(f"{r.symbol:<12}{r.timeframe:<5}{'':>89}  {r.verdict}")
             continue
         share = m.fee_share_of_gross
         out.append(
             f"{r.symbol:<12}{r.timeframe:<5}{m.trades:>7}{m.win_rate:>7.1f}"
             f"{m.profit_factor:>6.2f}{m.gross_pnl_usdt:>10.2f}{m.total_fees:>9.2f}"
             f"{m.total_pnl_usdt:>10.2f}{('n/a' if share is None else f'{share:.0%}'):>11}"
-            f"{m.max_drawdown_pct:>8.1f}  {r.verdict}")
+            f"{m.max_drawdown_pct:>8.1f}"
+            f"{_cell(m.payoff_ratio, 8, '>8.2f')}"
+            f"{_cell(m.breakeven_win_rate, 7, '>7.1f')}"
+            f"{_cell(m.recovery_gain_pct, 7, '>7.1f')}  {r.verdict}")
     return "\n".join(out)
 
 

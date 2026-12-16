@@ -42,9 +42,13 @@ def _intent(direction="long", entry=100.0, sl=99.5, tp=103.0, confluences=None):
 
 # -- hard limits ------------------------------------------------------------ #
 def test_the_limits_are_the_ones_agreed():
-    assert RiskLimits.MAX_RISK_PER_TRADE_PCT == 3.0
+    assert RiskLimits.MAX_RISK_PER_TRADE_PCT == 1.0
+    assert Settings().risk_per_trade_pct == 0.5
+    assert Settings().leverage == RiskLimits.DEFAULT_LEVERAGE == 5
+    assert Settings().lessons_min_matches == 20
     assert RiskLimits.MAX_TRADES_PER_DAY == 10
-    assert RiskLimits.DAILY_LOSS_LIMIT_PCT == 10.0
+    assert RiskLimits.DAILY_LOSS_LIMIT_PCT == 3.0
+    assert RiskLimits.WEEKLY_LOSS_LIMIT_PCT == 6.0
     assert RiskLimits.MAX_LEVERAGE == 10
     assert RiskLimits.POSITION_NOTIONAL_CAP_MULT == 10.0
     assert RiskLimits.MIN_RR_FOR_ENTRY == 4.0
@@ -55,9 +59,10 @@ def test_leverage_above_ten_is_refused():
         Settings(mode=RunMode.SIM, leverage=11)
 
 
-def test_risk_pct_above_three_is_refused():
+def test_risk_pct_above_one_is_refused():
     with pytest.raises(ValidationError, match="MAX_RISK_PER_TRADE_PCT"):
-        Settings(mode=RunMode.SIM, risk_per_trade_pct=3.5)
+        Settings(mode=RunMode.SIM, risk_per_trade_pct=1.5)
+    Settings(mode=RunMode.SIM, risk_per_trade_pct=1.0)  # the cap itself is allowed
 
 
 def test_risk_and_lessons_code_import_no_llm():
@@ -82,25 +87,30 @@ def test_risk_and_lessons_code_import_no_llm():
 
 
 # -- sizing on $10 ---------------------------------------------------------- #
-def test_ten_dollar_account_risks_thirty_cents():
-    assert max_risk_usd(10) == pytest.approx(0.30)
-    # 0.5% stop: $0.30 / 0.005 = $60 notional, under the $100 cap.
-    assert calculate_pct_notional(10, 3.0, entry=100, sl=99.5) == pytest.approx(60.0)
+def test_ten_dollar_account_is_capped_at_one_percent():
+    assert max_risk_usd(10) == pytest.approx(0.10)
+    # Default 0.5% of $10 is $0.05. A 0.5% stop -> $10 notional, under the cap.
+    assert calculate_pct_notional(10, 0.5, entry=100, sl=99.5) == pytest.approx(10.0)
+    # The whole 1% cap: $0.10 / 0.5% = $20 notional.
+    assert calculate_pct_notional(10, 1.0, entry=100, sl=99.5) == pytest.approx(20.0)
 
 
 def test_tight_stop_is_clamped_by_the_ten_times_cap():
-    # 0.2% stop would want $150; the cap is 10 x $10.
-    assert calculate_pct_notional(10, 3.0, entry=100, sl=99.8) == pytest.approx(100.0)
+    # 0.05% stop at the 1% cap would want $200; the cap is 10 x $10.
+    assert calculate_pct_notional(10, 1.0, entry=100, sl=99.95) == pytest.approx(100.0)
 
 
 def test_pct_ceiling_binds_in_every_sizing_mode():
-    # Asking for $20 of risk on a $10 account still risks only $0.30.
-    assert calculate_position_notional(10, 20.0, entry=100, sl=99.5) == pytest.approx(60.0)
-    assert calculate_margin_notional(10, 20.0, 10, entry=100, sl=99.5) == pytest.approx(60.0)
+    # Asking for $20 of risk on a $10 account still risks only $0.10.
+    assert calculate_position_notional(10, 20.0, entry=100, sl=99.5) == pytest.approx(20.0)
+    assert calculate_margin_notional(10, 20.0, 10, entry=100, sl=99.5) == pytest.approx(20.0)
 
 
-def test_large_account_is_still_bound_by_the_usd_ceiling():
-    assert max_risk_usd(1000) == RiskLimits.MAX_RISK_PER_TRADE_USD
+def test_usd_ceiling_binds_once_one_percent_exceeds_twenty_dollars():
+    # 1% of $1000 is $10, so the percent cap binds.
+    assert max_risk_usd(1000) == pytest.approx(10.0)
+    # 1% of $5000 is $50, so the $20 ceiling binds.
+    assert max_risk_usd(5000) == RiskLimits.MAX_RISK_PER_TRADE_USD
 
 
 def test_ten_dollar_account_can_trade_and_is_sized_by_pct():
@@ -109,7 +119,9 @@ def test_ten_dollar_account_can_trade_and_is_sized_by_pct():
     assert rm.account.state is SystemState.RUNNING     # the old $50 floor halted here
     decision = rm.screen(_intent(), now_ts=0)
     assert decision.approved, decision.reason
-    assert decision.position_notional == pytest.approx(60.0)
+    # Default 0.5% of $10, 0.5% stop -> $10 notional. Leverage is set to 10
+    # on this fixture; the shipped default is 5x.
+    assert decision.position_notional == pytest.approx(10.0)
     assert decision.leverage == 10
 
 
@@ -136,9 +148,10 @@ def test_fee_drag_is_warned_about_but_does_not_block():
     seen = []
     sink = logger.add(lambda m: seen.append(str(m)), level="WARNING")
     try:
-        # $100 notional at 10 bps round trip is $0.10, exactly 1% of $10;
-        # Hyperliquid through MetaMask costs more, so the warning fires.
-        rm = RiskManager(_ten_dollar(venue="hyperliquid"), 10)
+        # 1% cap on $10 is $0.10 of risk. A 0.2% stop wants $50 notional.
+        # Hyperliquid through MetaMask is 0.26% round trip: $0.13, over 1%
+        # of the $10 account, so the warning fires. It still does not block.
+        rm = RiskManager(_ten_dollar(venue="hyperliquid", risk_per_trade_pct=1.0), 10)
         decision = rm.screen(_intent(sl=99.8, tp=105.0), now_ts=0)
     finally:
         logger.remove(sink)
@@ -437,18 +450,22 @@ def test_reviewer_ignores_trades_that_closed_later(journal):
         "liquidity_sweep_choch", "long", ["setup_match", "cvd", "volume"], 10 * _DAY).veto
 
 
-def test_learning_node_drops_the_intent_and_can_be_switched_off(journal):
+def test_learning_node_needs_twenty_matches_and_can_be_switched_off(journal):
+    """The shipped default waits for 20 similar trades, not 5."""
     ctx = ["setup_match", "cvd", "volume"]
-    for i in range(5):
+    for i in range(19):
         _closed(journal, (i + 1) * _DAY, confluences=ctx)
-    state = {"intent": _intent(confluences=ctx), "candle": _bar(10 * 1440, 100, 101, 99, 100)}
+    state = {"intent": _intent(confluences=ctx), "candle": _bar(21 * 1440, 100, 101, 99, 100)}
 
-    nodes = TradingNodes(Settings(mode=RunMode.SIM), journal, now_ts=10 * _DAY)
+    nodes = TradingNodes(Settings(mode=RunMode.SIM), journal, now_ts=21 * _DAY)
+    assert "intent" not in nodes.learning_node(state)     # 19 is not a record yet
+
+    _closed(journal, 20 * _DAY, confluences=ctx)
     out = nodes.learning_node(state)
     assert out["intent"] is None and "lessons veto" in out["lesson_veto"]
 
     off = TradingNodes(Settings(mode=RunMode.SIM, lessons_veto_enabled=False), journal,
-                       now_ts=10 * _DAY)
+                       now_ts=21 * _DAY)
     assert "intent" not in off.learning_node(state)       # intent passes through untouched
 
 

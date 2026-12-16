@@ -68,9 +68,11 @@ including your own, three months from now, at 2am, after two losses in a row.
 Changing them isn't forbidden, but it should be a deliberate, separate
 decision, not a side effect of some other change.
 
-- **`maya/config.py` → `RiskLimits` class.** `MAX_RISK_PER_TRADE_PCT` (3%),
-  `MAX_LEVERAGE` (10x), `MIN_RR_FOR_ENTRY` (4.0), `MAX_TRADES_PER_DAY` (10),
-  `MAX_CONSECUTIVE_LOSSES`/cooldown, daily/weekly loss limits, equity floor.
+- **`maya/config.py` → `RiskLimits` class.** `MAX_RISK_PER_TRADE_PCT` (1%;
+  the sizing default is 0.5%), `MAX_LEVERAGE` (10x; orders default to 5x),
+  `MIN_RR_FOR_ENTRY` (4.0), `MAX_TRADES_PER_DAY` (10),
+  `MAX_CONSECUTIVE_LOSSES`/cooldown, daily (3%) and weekly (6%) loss limits,
+  equity floor. Live mode also refuses equity under $100.
   No LLM code path can reach these — keep it that way.
 - **`maya/risk/manager.py`.** The veto logic. If you add an LLM-assisted
   layer here later, it must stay *additive* (can only make a trade more
@@ -78,9 +80,10 @@ decision, not a side effect of some other change.
 - **`maya/execution/engine.py` locking (`self.lock`)** — this is what
   prevents the candle-driven loop and the background position monitor from
   racing on the same position. Don't remove it to "simplify" something.
-- **The double gate for live trading** in `run.py` (`_guard_live`) —
-  `MAYA_LIVE_CONFIRM=I_UNDERSTAND_THE_RISK` plus real credentials. Don't
-  shortcut this even for testing; test the shortcut path in `sim` mode instead.
+- **The live gate** in `run.py` (`_guard_live`, then the equity check after
+  reconciliation) — `MAYA_LIVE_CONFIRM=I_UNDERSTAND_THE_RISK`, real
+  credentials, and at least $100 of equity. Don't shortcut this even for
+  testing; test the shortcut path in `sim` mode instead.
 
 ## 4. Where it's genuinely fine to experiment
 

@@ -1,10 +1,20 @@
 """Tests for the backtester — metrics math and the runner reusing the real
 pipeline over synthetic/scripted candles (no network needed)."""
-from maya.backtest.metrics import BacktestMetrics, compute_metrics, _max_drawdown_pct, _sharpe_annualized
+from maya.backtest.metrics import (
+    BacktestMetrics,
+    _max_drawdown_pct,
+    _sharpe_annualized,
+    compute_metrics,
+    payoff_and_breakeven,
+    recovery_gain_pct,
+)
 from maya.backtest.runner import run_backtest
 from maya.config import RunMode, Settings
 from maya.data.ingestion import SimulatedFeed
 from maya.data.scenarios import ScenarioFeed
+from maya.execution.engine import TradeResult
+from maya.execution.models import Position
+from maya.journal.store import TradeJournal
 
 
 def _row(pnl: float, result: str):
@@ -40,11 +50,58 @@ def test_compute_metrics_profit_factor_and_gate():
     assert gate["trades >= 200"] is False  # only 3 trades here
 
 
+def test_opening_loss_is_a_drawdown_from_the_starting_equity():
+    """The first recorded close can already be below the equity we started
+    with. That drop is a drawdown, and the recovery figure has to say so."""
+    m = compute_metrics({86_400_000: 900.0}, [], start_equity=1000)
+    assert m.max_drawdown_pct == 10.0
+    assert m.recovery_gain_pct == round(0.1 / 0.9 * 100, 2)
+
+
 def test_compute_metrics_handles_zero_trades():
     m = compute_metrics({0: 1000}, [], start_equity=1000)
     assert m.trades == 0
     assert m.win_rate == 0.0
     assert m.expectancy == 0.0
+    assert m.payoff_ratio is None
+    assert m.breakeven_win_rate is None
+    assert m.recovery_gain_pct == 0.0
+
+
+def test_payoff_breakeven_and_recovery_from_drawdown():
+    """Avg win $40, avg loss $10 -> payoff 4, breakeven 20%.
+    Peak 1000 to trough 800 is a 20% drawdown, which needs a 25% gain."""
+    rows = [_row(50, "win"), _row(-10, "loss"), _row(30, "win")]
+    day = 86_400_000
+    m = compute_metrics({0: 1000.0, day: 800.0, 2 * day: 900.0}, rows, start_equity=1000)
+    assert m.payoff_ratio == 4.0
+    assert m.breakeven_win_rate == 20.0
+    assert m.max_drawdown_pct == 20.0
+    assert m.recovery_gain_pct == 25.0
+    assert payoff_and_breakeven([40], [10]) == (4.0, 20.0)
+    assert payoff_and_breakeven([10], []) == (None, None)
+    assert recovery_gain_pct(50) == 100.0
+    assert recovery_gain_pct(100) is None
+    assert recovery_gain_pct(0) == 0.0
+
+
+def test_journal_reports_the_same_three_numbers(tmp_path):
+    journal = TradeJournal(db_path=str(tmp_path / "j.db"))
+
+    def close(pnl, result, ts):
+        pos = Position("BTCUSDT", "long", "liquidity_sweep_choch", 100, 99, 104,
+                       1, 100, 5, ts - 60_000, 8, 4.0)
+        journal.record(TradeResult(pos, 100, pnl, 0.1, 1.0, result, ts, "stop_loss"), [])
+
+    close(40.0, "win", 1_000)
+    close(-10.0, "loss", 2_000)
+    m = journal.metrics(start_equity=1000)
+    # Peak 1040, then 1030: drawdown 10/1040, recovery = that / (1 - that).
+    assert m["payoff_ratio"] == 4.0
+    assert m["breakeven_win_rate"] == 20.0
+    assert m["recovery_gain_pct"] == round((10 / 1040) / (1 - 10 / 1040) * 100, 2)
+    assert journal.metrics()["recovery_gain_pct"] is None  # no equity to measure against
+    journal.close()
 
 
 def test_backtest_runner_replays_scenario_and_matches_live_run():
