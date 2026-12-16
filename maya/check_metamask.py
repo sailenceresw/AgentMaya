@@ -31,8 +31,8 @@ import sys
 
 from loguru import logger
 
-from maya.check_connection import ConnectionReport
-from maya.config import Settings, Venue, get_settings
+from maya.check_connection import ConnectionReport, flag_undersized_live
+from maya.config import LIVE_MIN_EQUITY_USD, Settings, Venue, get_settings
 from maya.execution.metamask_broker import (
     MMError,
     MetaMaskPerpsBroker,
@@ -170,25 +170,29 @@ def run_diagnostics(settings: Settings | None = None) -> ConnectionReport:
     try:
         report.usdt_balance = broker.fetch_collateral_usd()
         report.usdt_available = report.usdt_balance
-        if (report.usdt_balance or 0) <= 0 and settings.perps_dry_run:
+        flag_undersized_live(report, settings)
+        # Live under the minimum is already an error. What follows is the
+        # warning for modes that are still allowed to start.
+        if report.ok and (report.usdt_balance or 0) <= 0 and settings.perps_dry_run:
             logger.info("Collateral is 0 — fine for a dry run, which never submits")
-        elif (report.usdt_balance or 0) <= 0 and broker.network == "testnet":
+        elif report.ok and (report.usdt_balance or 0) <= 0 and broker.network == "testnet":
             report.warnings.append(
                 "Hyperliquid testnet collateral is 0, and per MetaMask testnet "
                 "\"can't currently be funded through Agent Wallet's funding path\". "
                 "To rehearse, run against mainnet with nothing signed: "
                 "MAYA_MODE=live MAYA_PERPS_DRY_RUN=true."
             )
-        elif (report.usdt_balance or 0) <= 0:
+        elif report.ok and (report.usdt_balance or 0) <= 0:
             report.warnings.append(
                 "Hyperliquid collateral is 0 — the sub-account is empty on first "
                 f"use. Run `mm perps deposit --amount <USDC> --network {broker.network}` "
                 "before expecting any order to fill."
             )
-        elif report.usdt_balance < 100:
+        elif report.ok and report.usdt_balance < LIVE_MIN_EQUITY_USD:
             report.warnings.append(
-                f"collateral ${report.usdt_balance:.2f} is below the ~$100 minimum "
-                "viable size for the fee math to work cleanly"
+                f"collateral ${report.usdt_balance:.2f} is below the "
+                f"${LIVE_MIN_EQUITY_USD:.0f} minimum viable size for the fee math "
+                "to work cleanly"
             )
     except MMError as exc:
         report.errors.append(f"`mm perps balance` failed: {exc}")

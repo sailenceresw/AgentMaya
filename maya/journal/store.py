@@ -13,6 +13,7 @@ import time
 import uuid
 
 
+from maya.backtest.metrics import payoff_and_breakeven, recovery_gain_pct
 from maya.execution.engine import TradeResult
 from maya.learning.lessons import derive_lesson
 
@@ -57,6 +58,26 @@ CREATE TABLE IF NOT EXISTS lessons (
 def _utc_day_start_ms(now_ts: int) -> int:
     """Start of the current UTC day, in epoch ms, for ``now_ts`` (epoch ms)."""
     return (now_ts // _DAY_MS) * _DAY_MS
+
+
+def _recovery_from_closes(rows, start_equity: float | None) -> float | None:
+    """Gain, in percent, that climbs back to the peak of this closed-trade path.
+
+    Equity is marked only when a trade closes, the same approximation the
+    backtest uses. ``None`` when there is no starting equity to measure
+    against, or when the path went to zero.
+    """
+    if start_equity is None or start_equity <= 0:
+        return None
+    equity = start_equity
+    peak = start_equity
+    max_dd = 0.0
+    for row in rows:
+        equity += row["pnl_usdt"]
+        peak = max(peak, equity)
+        if peak > 0:
+            max_dd = max(max_dd, (peak - equity) / peak * 100.0)
+    return recovery_gain_pct(max_dd)
 
 
 class TradeJournal:
@@ -200,13 +221,19 @@ class TradeJournal:
             "pnl_today_usdt": self.pnl_today_usdt(now_ts),
         }
 
-    def metrics(self, session_only: bool = False) -> dict:
+    def metrics(self, session_only: bool = False,
+                start_equity: float | None = None) -> dict:
         """Aggregate performance metrics (spec section 9.2).
 
         ``session_only=True`` restricts the aggregate to trades this process
         recorded. Use it for anything reported as "what this run did" — the
         all-time figures mix sim, testnet and live runs together, which would
         quietly corrupt the §14.1 profit-factor / win-rate gates.
+
+        ``start_equity``, when given, turns the closed-trade path into a
+        drawdown so the report can say how much of a gain gets back to the
+        peak. Without it that number is omitted (None): a percent drawdown
+        needs a denominator.
         """
         if session_only:
             if not self._session_ids:
@@ -214,12 +241,15 @@ class TradeJournal:
             placeholders = ",".join("?" * len(self._session_ids))
             with self._lock:
                 rows = self.conn.execute(
-                    f"SELECT * FROM trades WHERE id IN ({placeholders})",
+                    f"SELECT * FROM trades WHERE id IN ({placeholders}) "
+                    "ORDER BY timestamp_exit",
                     self._session_ids,
                 ).fetchall()
         else:
             with self._lock:
-                rows = self.conn.execute("SELECT * FROM trades").fetchall()
+                rows = self.conn.execute(
+                    "SELECT * FROM trades ORDER BY timestamp_exit"
+                ).fetchall()
         n = len(rows)
         if n == 0:
             return {"trades": 0}
@@ -230,6 +260,9 @@ class TradeJournal:
         total_pnl = sum(r["pnl_usdt"] for r in rows)
         avg_win = gross_profit / len(wins) if wins else 0.0
         avg_loss = gross_loss / len(losses) if losses else 0.0
+        payoff, breakeven = payoff_and_breakeven(
+            [r["pnl_usdt"] for r in wins], [abs(r["pnl_usdt"]) for r in losses])
+        recover = _recovery_from_closes(rows, start_equity)
         return {
             "trades": n,
             "win_rate": round(len(wins) / n * 100, 2),
@@ -243,6 +276,9 @@ class TradeJournal:
             "profit_factor": round(gross_profit / gross_loss, 2) if gross_loss else None,
             "avg_win": round(avg_win, 2),
             "avg_loss": round(avg_loss, 2),
+            "payoff_ratio": round(payoff, 2) if payoff is not None else None,
+            "breakeven_win_rate": round(breakeven, 2) if breakeven is not None else None,
+            "recovery_gain_pct": round(recover, 2) if recover is not None else None,
             "expectancy": round(total_pnl / n, 2),
             "total_fees": round(sum(r["fees_usdt"] for r in rows), 2),
         }

@@ -2,7 +2,7 @@
 Maya's real risk parameters, and how often does a 40%/week floor get hit?
 
 Uses the system's actual constants (maya/config.py, maya/execution/engine.py):
-  - risk per trade  = 0.5% of equity   (MAX_RISK_PER_TRADE_PCT)
+  - risk per trade  = 0.5% of equity   (Settings.risk_per_trade_pct; the hard cap is 1%)
   - reward per win  = risk * 4         (MIN_RR_FOR_ENTRY, typical setups
                                          target near the minimum, not far past it)
   - fees            = 0.05% taker, round trip on ~1x-equity notional

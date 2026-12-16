@@ -11,7 +11,7 @@ import time
 
 from loguru import logger
 
-from maya.config import RunMode, Settings, get_settings
+from maya.config import RunMode, Settings, get_settings, refuse_live_equity
 from maya.data.ingestion import build_feed
 from maya.graph import build_graph
 from maya.journal.store import TradeJournal
@@ -120,9 +120,21 @@ def _startup_reconciliation(settings: Settings) -> float:
             logger.info("Seeding equity from exchange balance: ${:.2f} "
                         "(config default was ${:.2f})",
                         report.usdt_balance, settings.start_equity)
-            return report.usdt_balance
+            equity = report.usdt_balance
+        else:
+            equity = settings.start_equity
+    else:
+        equity = settings.start_equity
 
-    return settings.start_equity
+    # Backstop for the preflight. A live balance under $100 is already an
+    # error there; this also catches a start_equity under $100 when the
+    # exchange balance was not what we seeded from (missing or zero, and the
+    # checker did not already refuse).
+    reason = refuse_live_equity(settings, equity)
+    if reason:
+        logger.critical(reason)
+        sys.exit(2)
+    return equity
 
 
 def _start_watchdog(settings: Settings, risk) -> "object | None":
@@ -238,7 +250,7 @@ def _report(nodes: TradingNodes, journal: TradeJournal, processed: int) -> None:
     profit-factor / win-rate gates.
     """
     acc = nodes.risk.account
-    run = journal.metrics(session_only=True)
+    run = journal.metrics(session_only=True, start_equity=acc.start_equity)
     lifetime = journal.metrics()
 
     logger.info("------------------------------------------------------------")
@@ -255,6 +267,9 @@ def _report(nodes: TradingNodes, journal: TradeJournal, processed: int) -> None:
         logger.info("Total PnL         : ${}", run["total_pnl_usdt"])
         logger.info("Expectancy/trade  : ${}", run["expectancy"])
         logger.info("Total fees        : ${}", run["total_fees"])
+        logger.info("Payoff ratio      : {}", _opt_metric(run.get("payoff_ratio")))
+        logger.info("Breakeven win rate: {}", _opt_metric(run.get("breakeven_win_rate"), "%"))
+        logger.info("Gain to recover   : {}", _opt_metric(run.get("recovery_gain_pct"), "%"))
     else:
         logger.info("No trades were taken in this run.")
 
@@ -274,11 +289,17 @@ def _pf(value) -> str:
     return "∞ (no losses)" if value is None else str(value)
 
 
+def _opt_metric(value, suffix: str = "") -> str:
+    if value is None:
+        return "n/a"
+    return f"{value:.2f}{suffix}"
+
+
 def _report_scan(risk, journal: TradeJournal) -> None:
     """Run summary for the scanner agent, fees broken out: the number that
     says whether the trades paid for themselves."""
-    run = journal.metrics(session_only=True)
     acc = risk.account
+    run = journal.metrics(session_only=True, start_equity=acc.start_equity)
     logger.info("------------------------------------------------------------")
     logger.info("Final equity      : ${:.2f} (start ${:.2f})", acc.equity, acc.start_equity)
     if run.get("trades", 0):
@@ -287,6 +308,9 @@ def _report_scan(risk, journal: TradeJournal) -> None:
         logger.info("PnL before fees   : ${:.2f}", gross)
         logger.info("Fees paid         : ${}", run["total_fees"])
         logger.info("PnL after fees    : ${}", run["total_pnl_usdt"])
+        logger.info("Payoff ratio      : {}", _opt_metric(run.get("payoff_ratio")))
+        logger.info("Breakeven win rate: {}", _opt_metric(run.get("breakeven_win_rate"), "%"))
+        logger.info("Gain to recover   : {}", _opt_metric(run.get("recovery_gain_pct"), "%"))
         if gross > 0:
             logger.info("Fees took         : {:.0%} of gross profit", run["total_fees"] / gross)
     else:

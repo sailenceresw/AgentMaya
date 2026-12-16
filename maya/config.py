@@ -24,6 +24,12 @@ class RunMode(str, Enum):
 # Hyperliquid rejects orders below $10 notional (MetaMask Agent Wallet perps
 # guide, Sep 2026).
 HYPERLIQUID_MIN_NOTIONAL_USD = 10.0
+# Live trading below this equity is refused. A round trip's fees are then a
+# large share of the risk the stop was sized to lose, so the account is
+# paying the venue more than it is risking on the idea. Simulation, paper
+# and testnet are not subject to it; neither is a Hyperliquid dry run, which
+# never submits an order.
+LIVE_MIN_EQUITY_USD = 100.0
 # Minimum-size mode targets this multiple of the minimum, so a mark price that
 # moves between sizing and the order landing cannot push it under $10.
 MIN_SIZE_HEADROOM = 1.05
@@ -89,10 +95,15 @@ class Settings(BaseSettings):
     sizing_mode: str = "margin"
     margin_per_trade_usd: float = 20.0
     risk_per_trade_usd: float = 20.0
-    risk_per_trade_pct: float = 3.0
+    # Default stop-out in risk_pct mode, as a percent of equity. The hard cap
+    # is RiskLimits.MAX_RISK_PER_TRADE_PCT (1%). 0.5% is the sizing default
+    # because nothing measured has cleared fees; a larger default was sizing
+    # real risk on an unproven system.
+    risk_per_trade_pct: float = 0.5
 
-    # Leverage actually used for orders. Bounded by RiskLimits.MAX_LEVERAGE.
-    leverage: int = 10
+    # Leverage used for orders. Default matches RiskLimits.DEFAULT_LEVERAGE.
+    # Rejected (not clamped) above RiskLimits.MAX_LEVERAGE.
+    leverage: int = 5
 
     # -- profit protection -------------------------------------------------- #
     # Once a close is this many initial-stop distances (R) in favour, the stop
@@ -189,17 +200,21 @@ class Settings(BaseSettings):
     # never approve a trade or change a limit.
     lessons_veto_enabled: bool = True
     lessons_similarity: float = 0.75
-    lessons_min_matches: int = 5
+    # 20 similar trades, not 5: five losses is a streak, not a record. The
+    # veto can only remove a trade, and it should wait until the sample is
+    # large enough that a sub-20% win rate is not five unlucky outcomes.
+    lessons_min_matches: int = 20
     lessons_min_win_rate: float = 0.2
 
     # Minimum expected ROI **on margin** (i.e. the price move multiplied by
     # leverage), not the raw price move — see TradeIntent.roi_on_margin_pct.
     #
-    # Read this as a price move before changing it: at the default 10x, 10%
-    # on margin is a 1% move to TP1, which is a real but reachable 1m scalp.
-    # The previous default of 40% demanded a **2% move to target on a
-    # 1-minute chart** — a swing-trade distance on a scalping timeframe — and
-    # rejected essentially every candidate the strategy produced.
+    # Read this as a price move before changing it: at the default 5x, 10%
+    # on margin is a 2% move to TP1. At 10x the same 10% was a 1% move. The
+    # previous default of 40% demanded a much larger move on a 1-minute chart
+    # and rejected essentially every candidate the strategy produced. The
+    # gate stays at 10 because lowering it to preserve the old 1% price move
+    # would loosen an entry rule while the research gates are still failing.
     min_roi_pct: float = 10.0
 
     # When true (and mode==sim), replay scripted textbook setups instead of the
@@ -524,26 +539,55 @@ class Settings(BaseSettings):
                 and self.hl_mainnet
                 and self.hl_mainnet_confirm == "I_UNDERSTAND_THE_RISK")
 
+    @property
+    def submits_live_orders(self) -> bool:
+        """True when this run can send a real-money order.
+
+        A Hyperliquid dry run validates and quotes but never signs, so an
+        empty wallet is still a valid rehearsal. The flag is ignored on
+        Binance: nothing there treats it as a dry run.
+        """
+        if self.mode is not RunMode.LIVE:
+            return False
+        return not (self.perps_dry_run and self.venue is Venue.HYPERLIQUID)
+
+
+def refuse_live_equity(settings: Settings, equity: float | None) -> str | None:
+    """Why this equity must not trade live, or None when it may.
+
+    A balance that was never read (``None``) is not decided here — the
+    preflight already treats a failed read as an error. Hyperliquid dry-run
+    rehearsal never submits, so it is not refused.
+    """
+    if not settings.submits_live_orders or equity is None:
+        return None
+    if equity < LIVE_MIN_EQUITY_USD:
+        return (
+            f"live equity ${equity:.2f} is under ${LIVE_MIN_EQUITY_USD:.0f}. "
+            "Fees take most of each trade's risk at that size; refusing to "
+            "trade real money."
+        )
+    return None
+
 
 class RiskLimits:
     """Hard-coded safety limits (spec section 7.1). Treat as immutable."""
 
     # Both ceilings apply to every sizing mode; the smaller one wins. The
-    # percentage is what binds on a small account ($0.30 on $10), the USD
-    # figure on a large one. Raised from 0.5% at the owner's request so a $10
-    # account at 10x can size a trade at all: ten straight losses at 3% is a
-    # 26% drawdown, which is why DAILY_LOSS_LIMIT_PCT below is the real brake.
-    MAX_RISK_PER_TRADE_PCT = 3.0          # % of equity
+    # percentage binds on a small account ($0.10 on $10), the USD figure on
+    # a large one. The cap was 3% so a $10 account could size a trade; that
+    # is the account live mode now refuses. The research gates have not
+    # passed, so the cap is 1%.
+    MAX_RISK_PER_TRADE_PCT = 1.0          # % of equity
     MAX_RISK_PER_TRADE_USD = 20.0        # fixed USD risk per trade
     MAX_CONCURRENT_POSITIONS = 1
     MAX_TRADES_PER_DAY = 10
     MAX_CONSECUTIVE_LOSSES = 2            # then cooldown
     COOLDOWN_MINUTES = 60
-    DAILY_LOSS_LIMIT_PCT = 10.0
-    # Left at 8% on purpose: nobody asked for it to move. It is now tighter
-    # than the daily limit, so a single 8% day early in the week halts trading
-    # until the next week. Raise it only by an explicit decision.
-    WEEKLY_LOSS_LIMIT_PCT = 8.0
+    DAILY_LOSS_LIMIT_PCT = 3.0
+    # Two full daily-loss days. Wider than the daily limit so one bad day
+    # halts until tomorrow and a second halts until next week.
+    WEEKLY_LOSS_LIMIT_PCT = 6.0
     MAX_LEVERAGE = 10
     # Maintenance margin assumed when estimating where a position liquidates.
     # Hyperliquid BTC is 1.25% (half the initial margin at its 40x max);
