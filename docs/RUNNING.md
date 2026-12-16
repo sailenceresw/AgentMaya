@@ -448,8 +448,10 @@ venue hours. Testnet first.
 
 `MAYA_MODE=testnet` maps to Hyperliquid testnet, `live` to mainnet. Live still
 requires `MAYA_LIVE_CONFIRM=I_UNDERSTAND_THE_RISK`, and live equity under $100
-is refused. A Hyperliquid dry run (`MAYA_PERPS_DRY_RUN=true`) never submits, so
-it may still rehearse on an empty wallet.
+is refused. A MetaMask dry run (`MAYA_PERPS_DRY_RUN=true` with
+`MAYA_HL_BROKER=mm`) never submits, so it may still rehearse on an empty
+wallet. The Hyperliquid SDK broker ignores that flag and still signs, so it
+is not exempt.
 
 ## Risk rules and small accounts
 
@@ -467,16 +469,21 @@ them, and the risk code imports no LLM.
 | Minimum R:R | 1:4, and at least 2.5 after fees |
 | Fee gate | fees may take at most 20% of the move to target (target at least 5 round trips) |
 | Equity floor | $50, or half the starting equity if that is smaller |
-| Live account | refused under $100 of equity (a Hyperliquid dry run is the exception) |
+| Live account | refused under $100 of equity (a MetaMask dry run is the exception; the SDK path is not) |
 
-The weekly limit is two full daily-loss days. One bad day halts until
-tomorrow; a second halts until next week.
+The weekly limit is 6% of the week's starting equity, twice the daily limit.
+Each day is measured from that day's own open, so two days that each lose
+exactly 3% leave the week down about 5.9% and do not, by themselves, trip the
+weekly halt. A further loss that week does. One bad day still halts until
+tomorrow.
 
 Live mode (`MAYA_MODE=live`, orders actually submitted) refuses to start when
-equity is under $100. At that size a round trip's fees are a large share of
-the risk on the trade. A Hyperliquid dry run never submits, so it may still
-rehearse on an empty wallet. Simulation and paper are not subject to the
-$100 floor.
+equity is under $100, and also when the exchange balance could not be read.
+A missing USDT row is not treated as the configured `MAYA_START_EQUITY`.
+At that size a round trip's fees are a large share of the risk on the trade.
+A MetaMask dry run never submits, so it may still rehearse on an empty
+wallet. The SDK broker does not honor that flag. Simulation and paper are
+not subject to the $100 floor.
 
 A $10 account can still be simulated:
 

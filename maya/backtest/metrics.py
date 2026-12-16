@@ -141,7 +141,13 @@ def compute_metrics(daily_equity: dict[int, float], trade_rows: list,
     total_pnl = sum(r["pnl_usdt"] for r in trade_rows)
     payoff, breakeven = payoff_and_breakeven(
         [r["pnl_usdt"] for r in wins], [abs(r["pnl_usdt"]) for r in losses])
-    drawdown = _max_drawdown_pct(equity_series)
+    # The first recorded close can already be below the equity the run
+    # started with. Measuring drawdown only inside the recorded points would
+    # call that opening loss a flat curve and report no recovery needed.
+    drawdown_series = equity_series
+    if equity_series and equity_series[0] < start_equity:
+        drawdown_series = [start_equity, *equity_series]
+    drawdown = _max_drawdown_pct(drawdown_series)
     recover = recovery_gain_pct(drawdown)
 
     return BacktestMetrics(

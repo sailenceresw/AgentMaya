@@ -27,8 +27,9 @@ HYPERLIQUID_MIN_NOTIONAL_USD = 10.0
 # Live trading below this equity is refused. A round trip's fees are then a
 # large share of the risk the stop was sized to lose, so the account is
 # paying the venue more than it is risking on the idea. Simulation, paper
-# and testnet are not subject to it; neither is a Hyperliquid dry run, which
-# never submits an order.
+# and testnet are not subject to it. A MetaMask dry run is not either: that
+# broker never submits. The Hyperliquid SDK broker ignores the dry-run flag
+# and still signs, so it is not exempt.
 LIVE_MIN_EQUITY_USD = 100.0
 # Minimum-size mode targets this multiple of the minimum, so a mark price that
 # moves between sizing and the order landing cannot push it under $10.
@@ -543,24 +544,32 @@ class Settings(BaseSettings):
     def submits_live_orders(self) -> bool:
         """True when this run can send a real-money order.
 
-        A Hyperliquid dry run validates and quotes but never signs, so an
-        empty wallet is still a valid rehearsal. The flag is ignored on
-        Binance: nothing there treats it as a dry run.
+        ``MAYA_PERPS_DRY_RUN`` is honored only by the MetaMask broker, which
+        validates and quotes but never signs. The Hyperliquid SDK broker
+        ignores the flag and still signs, so a dry-run bit on that path does
+        not lift the live equity floor. Binance has no dry run.
         """
         if self.mode is not RunMode.LIVE:
             return False
-        return not (self.perps_dry_run and self.venue is Venue.HYPERLIQUID)
+        return not (self.uses_metamask and self.perps_dry_run)
 
 
 def refuse_live_equity(settings: Settings, equity: float | None) -> str | None:
     """Why this equity must not trade live, or None when it may.
 
-    A balance that was never read (``None``) is not decided here — the
-    preflight already treats a failed read as an error. Hyperliquid dry-run
-    rehearsal never submits, so it is not refused.
+    ``None`` means the exchange balance was never read (a Binance account
+    response with no USDT row, for example). That is not a known balance of
+    zero, and it must not fall through to ``MAYA_START_EQUITY``. A MetaMask
+    dry run never submits, so it is not refused.
     """
-    if not settings.submits_live_orders or equity is None:
+    if not settings.submits_live_orders:
         return None
+    if equity is None:
+        return (
+            "live equity could not be read from the exchange. Refusing to "
+            f"trade real money without a confirmed balance of at least "
+            f"${LIVE_MIN_EQUITY_USD:.0f}."
+        )
     if equity < LIVE_MIN_EQUITY_USD:
         return (
             f"live equity ${equity:.2f} is under ${LIVE_MIN_EQUITY_USD:.0f}. "
@@ -585,8 +594,10 @@ class RiskLimits:
     MAX_CONSECUTIVE_LOSSES = 2            # then cooldown
     COOLDOWN_MINUTES = 60
     DAILY_LOSS_LIMIT_PCT = 3.0
-    # Two full daily-loss days. Wider than the daily limit so one bad day
-    # halts until tomorrow and a second halts until next week.
+    # Twice the daily limit, measured from the week's own starting equity.
+    # Each day is measured from that day's open, so two days that each lose
+    # exactly 3% leave the week down about 5.9% and do not, by themselves,
+    # trip this halt. A further loss that week does.
     WEEKLY_LOSS_LIMIT_PCT = 6.0
     MAX_LEVERAGE = 10
     # Maintenance margin assumed when estimating where a position liquidates.

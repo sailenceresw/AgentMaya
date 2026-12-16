@@ -116,7 +116,19 @@ def _startup_reconciliation(settings: Settings) -> float:
                 settings.symbol, report.open_positions, report.open_orders,
             )
             sys.exit(2)
-        if report.usdt_balance is not None and report.usdt_balance > 0:
+        if settings.submits_live_orders:
+            # Judge the exchange balance itself. A missing or zero read must
+            # not fall through to MAYA_START_EQUITY, which would let a live
+            # run trade as if it held the configured demo equity.
+            reason = refuse_live_equity(settings, report.usdt_balance)
+            if reason:
+                logger.critical(reason)
+                sys.exit(2)
+            equity = report.usdt_balance
+            logger.info("Seeding equity from exchange balance: ${:.2f} "
+                        "(config default was ${:.2f})",
+                        equity, settings.start_equity)
+        elif report.usdt_balance is not None and report.usdt_balance > 0:
             logger.info("Seeding equity from exchange balance: ${:.2f} "
                         "(config default was ${:.2f})",
                         report.usdt_balance, settings.start_equity)
@@ -125,15 +137,6 @@ def _startup_reconciliation(settings: Settings) -> float:
             equity = settings.start_equity
     else:
         equity = settings.start_equity
-
-    # Backstop for the preflight. A live balance under $100 is already an
-    # error there; this also catches a start_equity under $100 when the
-    # exchange balance was not what we seeded from (missing or zero, and the
-    # checker did not already refuse).
-    reason = refuse_live_equity(settings, equity)
-    if reason:
-        logger.critical(reason)
-        sys.exit(2)
     return equity
 
 

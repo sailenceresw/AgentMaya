@@ -50,6 +50,14 @@ def test_compute_metrics_profit_factor_and_gate():
     assert gate["trades >= 200"] is False  # only 3 trades here
 
 
+def test_opening_loss_is_a_drawdown_from_the_starting_equity():
+    """The first recorded close can already be below the equity we started
+    with. That drop is a drawdown, and the recovery figure has to say so."""
+    m = compute_metrics({86_400_000: 900.0}, [], start_equity=1000)
+    assert m.max_drawdown_pct == 10.0
+    assert m.recovery_gain_pct == round(0.1 / 0.9 * 100, 2)
+
+
 def test_compute_metrics_handles_zero_trades():
     m = compute_metrics({0: 1000}, [], start_equity=1000)
     assert m.trades == 0

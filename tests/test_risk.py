@@ -149,15 +149,24 @@ def test_live_equity_under_100_is_refused():
     assert refuse_live_equity(live, 99.99)
     assert refuse_live_equity(live, 100.0) is None
     assert refuse_live_equity(live, 0.0)
+    assert refuse_live_equity(live, None)  # unread balance is not a known $1000
     dry = Settings(mode=RunMode.LIVE, venue=Venue.HYPERLIQUID, perps_dry_run=True,
                    live_confirm="I_UNDERSTAND_THE_RISK", start_equity=10)
-    assert refuse_live_equity(dry, 0.0) is None
+    assert refuse_live_equity(dry, 0.0) is None  # MetaMask broker never submits
+    sdk = Settings(mode=RunMode.LIVE, venue=Venue.HYPERLIQUID, hl_broker="sdk",
+                   perps_dry_run=True, live_confirm="I_UNDERSTAND_THE_RISK",
+                   start_equity=10)
+    assert refuse_live_equity(sdk, 50.0)  # the SDK ignores the dry-run flag
     assert refuse_live_equity(Settings(mode=RunMode.TESTNET, start_equity=10), 10.0) is None
     assert refuse_live_equity(Settings(mode=RunMode.SIM, start_equity=10), 10.0) is None
 
     report = ConnectionReport(ok=True, mode="live", symbol="BTCUSDT", usdt_balance=50.0)
     flag_undersized_live(report, live)
     assert not report.ok and "under $100" in report.errors[0]
+
+    missing = ConnectionReport(ok=True, mode="live", symbol="BTCUSDT")
+    flag_undersized_live(missing, live)
+    assert not missing.ok and "could not be read" in missing.errors[0]
 
     exactly = ConnectionReport(ok=True, mode="live", symbol="BTCUSDT", usdt_balance=100.0)
     flag_undersized_live(exactly, live)
@@ -174,6 +183,34 @@ def test_live_start_refuses_a_reported_balance_under_100(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         _startup_reconciliation(settings)
     assert exc.value.code == 2
+
+
+def test_live_start_does_not_invent_equity_when_the_balance_is_missing(monkeypatch):
+    """A Binance response with no USDT row used to seed MAYA_START_EQUITY."""
+    def fake(_settings):
+        return ConnectionReport(ok=True, mode="live", symbol="BTCUSDT", usdt_balance=None)
+
+    monkeypatch.setattr("maya.check_connection.run_diagnostics", fake)
+    settings = Settings(mode=RunMode.LIVE, live_confirm="I_UNDERSTAND_THE_RISK",
+                        binance_api_key="k", binance_api_secret="s", start_equity=1000)
+    with pytest.raises(SystemExit) as exc:
+        _startup_reconciliation(settings)
+    assert exc.value.code == 2
+
+
+def test_two_exact_daily_loss_days_do_not_trip_the_week():
+    """Each day is measured from that day's open, so 3% then 3% is ~5.9%
+    on the week, under the 6% weekly limit."""
+    rm = RiskManager(_settings(), 1000)
+    rm.check_kill_switch(0)
+    rm.on_trade_closed(-30.0, 0)
+    assert rm.account.state is SystemState.HALTED
+    rm.check_kill_switch(86_400_000)
+    assert rm.account.state is SystemState.RUNNING
+    rm.on_trade_closed(-970 * 0.03, 86_400_000)
+    reasons = " ".join(rm.account.halt_reasons)
+    assert "daily loss limit" in reasons
+    assert "weekly loss limit" not in reasons
 
 
 def test_daily_loss_limit_triggers_halt():
