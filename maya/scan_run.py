@@ -21,6 +21,7 @@ from __future__ import annotations
 import sys
 import time
 
+from langsmith import traceable
 from loguru import logger
 
 from maya.config import RunMode, Settings, get_settings
@@ -30,6 +31,41 @@ from maya.journal.store import TradeJournal
 from maya.risk.manager import RiskManager, SystemState
 from maya.scanner import Candidate, Scanner, format_table
 from maya.timeframe import timeframe_ms
+
+
+# -- LangSmith span shaping ---------------------------------------------------- #
+# The scanner is plain Python, not a LangGraph graph, so `trace(settings, "graph")`
+# alone records nothing for it: tracing_context only captures runnables and
+# @traceable functions. These spans make each scan step visible, and the
+# process_* hooks keep the payload to small summaries instead of candle arrays
+# and dataclass reprs. With tracing off they are pass-throughs.
+def _drop_self(inputs: dict) -> dict:
+    return {k: v for k, v in inputs.items() if k != "self"}
+
+
+def _summary(c: Candidate) -> dict:
+    return {
+        "coin": c.market.coin,
+        "tradable": c.tradable,
+        "rejected": c.rejected or None,
+        "setup": c.intent.setup_name if c.intent else None,
+        "direction": c.intent.direction if c.intent else None,
+        "net_rr": round(c.net_rr, 3),
+        "fee_share": round(c.fee_share, 3),
+        "desk": c.desk_verdict,
+    }
+
+
+def _one(c: Candidate | None) -> dict:
+    return {"candidate": _summary(c) if c is not None else None}
+
+
+def _many(cs: list[Candidate]) -> dict:
+    return {"coins": [_summary(c) for c in cs]}
+
+
+def _review_inputs(inputs: dict) -> dict:
+    return {"candidates": len(inputs.get("results") or [])}
 
 
 class ScanAgent:
@@ -44,9 +80,12 @@ class ScanAgent:
         self.risk = risk
         self._last_managed_ts = 0
         self.last_scan: list[Candidate] = []   # read by the monitoring API
+        self.last_scan_ts = 0                  # when it ran (ms), for "last checked at"
         self.steps = 0
         self.got_data = False                  # did the last step read any candles?
 
+    @traceable(name="maya_scan_step", run_type="chain",
+               process_inputs=_drop_self, process_outputs=_one)
     def step(self, now_ts: int) -> Candidate | None:
         """Advance one candle. Returns the candidate opened, if any."""
         self.steps += 1
@@ -58,11 +97,11 @@ class ScanAgent:
         if self.risk.account.state is SystemState.HALTED:
             return None
 
-        results = self.scanner.scan(now_ts)
-        self.last_scan = results
+        results = self._scan(now_ts)
+        self.last_scan, self.last_scan_ts = results, now_ts
         self.got_data = any(not c.rejected.startswith("no candles") for c in results)
         logger.info("scan:\n{}", format_table(results))
-        best = self.scanner.review_best(results)
+        best = self._review(results)
         if best is None:
             logger.info("no coin offers a trade that pays after fees this candle")
             return None
@@ -75,6 +114,17 @@ class ScanAgent:
             return best
         return None
 
+    @traceable(name="scan", run_type="chain",
+               process_inputs=_drop_self, process_outputs=_many)
+    def _scan(self, now_ts: int) -> list[Candidate]:
+        return self.scanner.scan(now_ts)
+
+    @traceable(name="review_best", run_type="chain",
+               process_inputs=_review_inputs, process_outputs=_one)
+    def _review(self, results: list[Candidate]) -> Candidate | None:
+        return self.scanner.review_best(results)
+
+    @traceable(name="manage_position", run_type="chain", process_inputs=_drop_self)
     def _manage(self, now_ts: int) -> None:
         pos = self.execution.position
         try:
@@ -100,6 +150,16 @@ class ScanAgent:
                     result.pnl_usdt, result.fees_usdt, result.reason)
 
 
+def should_stop(risk: RiskManager, execution: ExecutionEngine) -> bool:
+    """Stop the loop only for a halt a person must clear, and only when flat.
+
+    A daily or weekly loss halt lifts at the next period; the loop has to be
+    running to see that period start.
+    """
+    return (risk.account.state is SystemState.HALTED and not execution.has_position
+            and not risk.halt_lifts_by_itself)
+
+
 def _sleep_to_next_close(tf_ms: int, grace_s: float = 3.0) -> None:
     """Sleep until just after the current candle closes."""
     now_ms = int(time.time() * 1000)
@@ -113,7 +173,9 @@ def main() -> None:
         _guard_live,
         _report_scan,
         _start_api,
+        _start_telegram,
         _startup_reconciliation,
+        _stop_telegram,
     )
 
     settings = get_settings()
@@ -123,6 +185,8 @@ def main() -> None:
                         "(or testnet/live).")
         sys.exit(2)
     _guard_live(settings)
+    from maya.tracing import log_startup, trace
+    log_startup(settings)
     equity = _startup_reconciliation(settings)
     now_ts = int(time.time() * 1000)
 
@@ -140,6 +204,7 @@ def main() -> None:
     # The same dashboard/API as the single-symbol agent (off unless
     # MAYA_API_ENABLED), plus the latest scan in its snapshot.
     api = _start_api(settings, agent, journal, lambda: agent.steps)
+    telegram = _start_telegram(settings, agent, journal, lambda: agent.steps)
 
     logger.info("=== Maya scanner === mode={} tf={} up to {} coins",
                 settings.mode.value, settings.timeframe, settings.scan_max_coins)
@@ -153,10 +218,14 @@ def main() -> None:
                                                     data_stale=True)).start()
     try:
         while True:
-            agent.step(int(time.time() * 1000))
+            # graph scope: one LangSmith trace per scan step, like run.py's
+            # one trace per candle. A no-op unless MAYA_LANGSMITH_TRACE=graph.
+            with trace(settings, "graph", tags=["scanner"],
+                       metadata={"step": agent.steps + 1}):
+                agent.step(int(time.time() * 1000))
             if agent.got_data:
                 watchdog.beat()
-            if risk.account.state is SystemState.HALTED and not execution.has_position:
+            if should_stop(risk, execution):
                 logger.critical("System HALTED ({}). Stopping.",
                                 ", ".join(risk.account.halt_reasons))
                 break
@@ -184,6 +253,7 @@ def main() -> None:
                 logger.warning("no closing price for {} ({}); booking at entry", pos.symbol, exc)
             flatten_on_shutdown(execution, risk, journal, price, int(time.time() * 1000))
         _report_scan(risk, journal)
+        _stop_telegram(telegram, settings, agent, journal, agent.steps)
         journal.close()
 
 
