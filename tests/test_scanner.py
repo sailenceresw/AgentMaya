@@ -135,6 +135,95 @@ def test_parse_hyperliquid_markets_reads_the_public_payload():
     assert markets[1].binance_symbol == "1000PEPEUSDT"
 
 
+def _growing(candles, calls):
+    """A fetcher that only knows candles up to a moving 'now' (``calls['upto']``)."""
+    def fetch(symbol, count):
+        calls["counts"].append(count)
+        return list(candles[: calls["upto"] + 1])[-count:]
+    return fetch
+
+
+def test_readings_persist_between_scans_like_the_backtest(setup_candles):
+    """Regression: each scan rebuilt every coin from the last scan_lookback
+    candles, which differed from the continuous run the strategy was measured
+    on (live replay: 2 of 9 setups missed). With a window too short to hold
+    the setup's history, the old rebuild never sees it; kept-alive readings
+    fire on exactly the bar a continuous run does."""
+    trigger = len(setup_candles) - 1
+    calls = {"upto": 5, "counts": []}
+    scanner = Scanner(_settings(scan_lookback=6), fetch_markets=lambda: [_markets()[0]],
+                      fetch_candles=_growing(setup_candles, calls))
+    found, states = [], []
+    for i in range(5, trigger + 1):
+        calls["upto"] = i
+        res = scanner.scan(now_ts=setup_candles[i].timestamp)[0]
+        found.append(res.intent is not None)
+        states.append(scanner._state["BTCUSDT"])
+    assert found[-1] and not any(found[:-1])           # fires on the trigger bar only
+    assert all(s is states[0] for s in states)         # warmed once, then only topped up
+
+    # The old way (rebuild from the last 6 candles at the trigger) misses it.
+    proc, strat = SignalProcessor("BTCUSDT"), StrategyEngine(_settings())
+    last = None
+    for c in setup_candles[-6:]:
+        last = strat.evaluate(proc.process(c))
+    assert last is None
+
+
+def test_a_reading_is_not_reused_once_its_candle_is_old(setup_candles):
+    calls = {"upto": len(setup_candles) - 1, "counts": []}
+    scanner = Scanner(_settings(), fetch_markets=lambda: [_markets()[0]],
+                      fetch_candles=_growing(setup_candles, calls))
+    t = setup_candles[-1].timestamp
+    assert scanner.scan(now_ts=t)[0].tradable
+    # Binance has not published a newer bar two minutes later: no second trade.
+    res = scanner.scan(now_ts=t + 2 * 60_000)[0]
+    assert not res.tradable and res.rejected == "no new closed candle yet"
+
+
+def test_a_hole_in_the_history_rebuilds_the_coin(setup_candles):
+    calls = {"upto": 5, "counts": []}
+    scanner = Scanner(_settings(scan_lookback=6), fetch_markets=lambda: [_markets()[0]],
+                      fetch_candles=_growing(setup_candles, calls))
+    scanner.scan(now_ts=setup_candles[5].timestamp)
+    before = scanner._state["BTCUSDT"]
+    # Later, the top-up comes back with bars missing in between (an outage):
+    # its oldest bar is well past the last one processed.
+    replies = iter([setup_candles[-2:], setup_candles[-6:]])
+    scanner.fetch_candles = lambda symbol, n: list(next(replies))
+    scanner.scan(now_ts=setup_candles[-1].timestamp)
+    after = scanner._state["BTCUSDT"]
+    assert after is not before and after.last_ts == setup_candles[-1].timestamp
+    assert list(after.candles) == setup_candles[-6:]               # a clean warm-up
+
+
+def test_candle_fetch_pages_forward_to_the_newest_bars(monkeypatch):
+    """Regression: one request returns one page counted from the start time,
+    so asking for more than a page returned the OLDEST bars."""
+    import sys
+    import types
+
+    from maya.scanner import binance_candle_fetcher
+    minute, now = 60_000, 10_000 * 60_000
+
+    class _Ex:
+        def __init__(self, *a, **k):
+            pass
+
+        def milliseconds(self):
+            return now
+
+        def fapiPublicGetKlines(self, params):
+            start = params["startTime"] // minute * minute
+            return [[t, 1, 1, 1, 1, 1, 0, 0, 0, 0.5] for t in
+                    range(start, min(start + 1000 * minute, now), minute)]
+
+    monkeypatch.setitem(sys.modules, "ccxt", types.SimpleNamespace(binanceusdm=_Ex))
+    candles = binance_candle_fetcher(Settings())("BTCUSDT", 1500)
+    assert len(candles) == 1500
+    assert candles[-1].timestamp == now - minute            # the newest closed bar
+
+
 def test_table_renders(setup_candles):
     out = format_table(_scanner(setup_candles).scan(now_ts=setup_candles[-1].timestamp))
     assert "TRADE" in out and "BTC" in out
@@ -210,3 +299,68 @@ def test_dashboard_snapshot_includes_the_latest_scan_and_fees(setup_candles):
     assert snap["config"]["round_trip_fee_pct"] == pytest.approx(0.26)
     assert snap["config"]["agent"] == "scanner"
     assert snap["position"]["symbol"] == "BTCUSDT"
+
+
+# -- LangSmith: the scanner agent is plain Python, so it needs its own spans ---- #
+def _traced_agent(setup_candles, monkeypatch, **kw):
+    """A ScanAgent whose scanner records the LangSmith run tree during scan()."""
+    from maya.execution.engine import ExecutionEngine
+    from maya.journal.store import TradeJournal
+    from maya.risk.manager import RiskManager
+    from maya.scan_run import ScanAgent
+    from langsmith.run_helpers import get_current_run_tree
+
+    settings = _settings(**kw)
+    risk = RiskManager(settings, 1000)
+    scanner = _scanner(setup_candles)
+    scanner.risk = risk
+    seen: dict = {}
+    real_scan = scanner.scan
+
+    def spy_scan(now_ts):
+        rt = get_current_run_tree()
+        seen["span"] = rt.name if rt else None
+        seen["parent_id"] = rt.parent_run_id if rt else None
+        return real_scan(now_ts)
+
+    real_kill = risk.check_kill_switch
+
+    def spy_kill(*a, **k):                        # first call inside step()
+        rt = get_current_run_tree()
+        seen["step"] = (rt.name, rt.id) if rt else None
+        return real_kill(*a, **k)
+
+    scanner.scan = spy_scan
+    risk.check_kill_switch = spy_kill
+    agent = ScanAgent(settings, TradeJournal(db_path=":memory:"), scanner,
+                      ExecutionEngine(settings), risk)
+    return settings, agent, seen
+
+
+def test_scan_step_is_traced_when_graph_scope_is_on(setup_candles, monkeypatch):
+    """Regression: MAYA_LANGSMITH_TRACE=graph showed nothing for scan_run,
+    because the scanner never calls graph.invoke — tracing_context only
+    records runnables and @traceable functions."""
+    from unittest.mock import MagicMock
+
+    import maya.tracing as tracing
+
+    monkeypatch.setattr(tracing, "_client", lambda s: MagicMock())   # no network
+    settings, agent, seen = _traced_agent(
+        setup_candles, monkeypatch, langsmith_trace="graph", langsmith_api_key="lsv2_x")
+    with tracing.trace(settings, "graph", tags=["scanner"]):
+        opened = agent.step(now_ts=setup_candles[-1].timestamp)
+    assert opened is not None                     # tracing changed no decision
+    step_name, step_id = seen["step"]
+    assert step_name == "maya_scan_step"
+    assert seen["span"] == "scan" and seen["parent_id"] == step_id
+
+
+def test_scan_step_sends_nothing_when_tracing_is_off(setup_candles, monkeypatch):
+    import maya.tracing as tracing
+
+    settings, agent, seen = _traced_agent(setup_candles, monkeypatch)   # trace=off
+    with tracing.trace(settings, "graph"):
+        opened = agent.step(now_ts=setup_candles[-1].timestamp)
+    assert opened is not None
+    assert seen["span"] is None and seen["step"] is None

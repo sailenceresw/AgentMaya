@@ -27,10 +27,30 @@ class Sample:
 
     ``gross_return`` is a fraction (0.001 = 10 bps) already signed in the
     direction the hypothesis traded, so a short that worked is positive.
+
+    ``symbol``, ``direction`` (+1 long, -1 short) and ``hold_ms`` let the
+    harness take out what simply holding the coin earned over the same time
+    (the buy-and-hold gate). A sample without them cannot pass that gate.
+
+    ``weight`` is the position size relative to a unit trade (1.0 = the
+    unweighted trade every earlier hypothesis used). The harness applies it to
+    the *net* return and to the buy-and-hold hurdle, so fees, slippage and
+    funding scale with size: a 2x position pays 2x the round trip. Weighting
+    only the gross return would let a sizing rule hide its own costs.
     """
 
     timestamp: int
     gross_return: float
+    symbol: str = ""
+    direction: int = 0
+    hold_ms: int = 0
+    weight: float = 1.0
+
+    def __post_init__(self) -> None:
+        # A zero or negative size is not a trade: it would invert or erase the
+        # return and its costs while still counting towards the trade total.
+        if not self.weight > 0:
+            raise ValueError(f"weight must be positive, got {self.weight}")
 
 
 class SampleList(list):
