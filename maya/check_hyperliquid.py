@@ -19,7 +19,7 @@ import sys
 
 from loguru import logger
 
-from maya.check_connection import ConnectionReport
+from maya.check_connection import ConnectionReport, flag_undersized_live
 from maya.config import HYPERLIQUID_MIN_NOTIONAL_USD, MIN_SIZE_HEADROOM, Settings, get_settings
 from maya.execution.hyperliquid_broker import (
     MAINNET_URL,
@@ -66,7 +66,8 @@ def run_diagnostics(settings: Settings | None = None,
     if report.last_price is None:
         report.ok = False
         report.errors.append(f"no mid price for {broker.coin}")
-    if not report.usdt_balance:
+    flag_undersized_live(report, settings)
+    if report.ok and not report.usdt_balance:
         report.warnings.append("account value is 0; fund the testnet account before trading")
     return report
 

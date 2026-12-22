@@ -24,7 +24,7 @@ from typing import Any
 
 from loguru import logger
 
-from maya.config import RunMode, Settings, get_settings
+from maya.config import LIVE_MIN_EQUITY_USD, RunMode, Settings, get_settings, refuse_live_equity
 
 
 @dataclass
@@ -44,6 +44,14 @@ class ConnectionReport:
     # Fee figures read from the venue itself (Hyperliquid via `mm perps
     # quote`): fee_maker_bps / fee_taker_bps / builder_fee_bps -> value.
     fee_calibration: dict[str, float] = field(default_factory=dict)
+
+
+def flag_undersized_live(report: ConnectionReport, settings: Settings) -> None:
+    """Live equity under $100 is an error. Other modes keep their warning."""
+    reason = refuse_live_equity(settings, report.usdt_balance)
+    if reason:
+        report.errors.append(reason)
+        report.ok = False
 
 
 def _build_exchange(settings: Settings):
@@ -264,14 +272,18 @@ def run_diagnostics(settings: Settings | None = None) -> ConnectionReport:
     try:
         balances = ex.rest_api.futures_account_balance_v3()
         report.usdt_balance, report.usdt_available = _extract_balance(balances)
-        if (report.usdt_balance or 0) <= 0:
+        flag_undersized_live(report, settings)
+        # A live account under the minimum is already an error. The warnings
+        # below are for testnet and any other mode that is still allowed to start.
+        if report.ok and (report.usdt_balance or 0) <= 0:
             report.warnings.append(
                 "USDT futures balance is 0 — fund the demo account before trading"
             )
-        elif report.usdt_balance < 100:
+        elif report.ok and report.usdt_balance < LIVE_MIN_EQUITY_USD:
             report.warnings.append(
-                f"USDT balance ${report.usdt_balance:.2f} is below the ~$100 "
-                "minimum viable size noted for fee math to work cleanly"
+                f"USDT balance ${report.usdt_balance:.2f} is below the "
+                f"${LIVE_MIN_EQUITY_USD:.0f} minimum viable size noted for fee "
+                "math to work cleanly"
             )
     except Exception as exc:  # noqa: BLE001
         report.errors.append(

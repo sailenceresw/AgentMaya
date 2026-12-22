@@ -125,6 +125,12 @@ struct DashboardView: View {
                 MetricRow(label: "Fees paid", value: Format.money(run.totalFees ?? 0), tint: Theme.warning)
                 MetricRow(label: "Profit factor",
                           value: run.profitFactor.map { String(format: "%.2f", $0) } ?? "∞ (no losses)")
+                MetricRow(label: "Payoff",
+                          value: run.payoffRatio.map { String(format: "%.2f", $0) } ?? "—")
+                MetricRow(label: "Breakeven win rate",
+                          value: run.breakevenWinRate.map { String(format: "%.1f%%", $0) } ?? "—")
+                MetricRow(label: "Gain to recover",
+                          value: run.recoveryGainPct.map { String(format: "%.1f%%", $0) } ?? "—")
             }
             MetricRow(label: "Trades today", value: "\(acc.tradesToday)")
             MetricRow(label: "Loss streak", value: "\(acc.consecutiveLosses)")

@@ -74,7 +74,7 @@ def build_snapshot(settings: Settings, nodes: "TradingNodes",
     """
     acc = nodes.risk.account
     pos = nodes.execution.position
-    run = journal.metrics(session_only=True)
+    run = journal.metrics(session_only=True, start_equity=acc.start_equity)
     lifetime = journal.metrics()
 
     position: dict[str, Any] | None = None
@@ -419,6 +419,9 @@ function render(d, trades){
       <div class="kv"><span>Win rate</span><span>${r.trades?r.win_rate+'%':'—'}</span></div>
       <div class="kv"><span>PnL</span><span>${r.trades?money(r.total_pnl_usdt):'—'}</span></div>
       <div class="kv"><span>Profit factor</span><span>${!r.trades?'—':(r.profit_factor ?? '∞ (no losses)')}</span></div>
+      <div class="kv"><span>Payoff</span><span>${r.payoff_ratio == null ? '—' : r.payoff_ratio}</span></div>
+      <div class="kv"><span>Breakeven win rate</span><span>${r.breakeven_win_rate == null ? '—' : r.breakeven_win_rate+'%'}</span></div>
+      <div class="kv"><span>Gain to recover</span><span>${r.recovery_gain_pct == null ? '—' : r.recovery_gain_pct+'%'}</span></div>
       <div class="kv"><span>Trades today</span><span>${a.trades_today}</span></div>
       <div class="kv"><span>Loss streak</span><span>${a.consecutive_losses}</span></div>
     </div></div>`;

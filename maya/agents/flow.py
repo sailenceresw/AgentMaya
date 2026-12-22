@@ -2,18 +2,16 @@
 
 Reads delta (real taker buy/sell split), absorption and the volume profile.
 
-**One deliberate inversion.** The setups in ``maya.strategy.setups`` treat
-positive delta as bullish confirmation. Measured over 24 months of real order
-flow on 15m bars, positive delta preceded *negative* forward returns in 8 of 8
-sub-periods on BTC and SOL — short-term mean reversion, the market-maker
-inventory effect. The full-pipeline factor decomposition agreed independently:
-trades where the ``cvd`` factor fired won 2.8 points *less* often.
+**The measured reading.** Over 24 months of real order flow on 15m bars,
+positive delta preceded *negative* forward returns in 8 of 8 sub-periods on
+BTC and SOL — short-term mean reversion, the market-maker inventory effect.
+The full-pipeline factor decomposition agreed independently: trades where the
+``cvd`` factor fired on the old momentum reading won 2.8 points *less* often.
 
-So Flow reads delta as mildly contrarian, per ``DELTA_IS_MOMENTUM = False``.
-This does not change the legacy setups — Flow is a separate analysis layer, and
-silently flipping a live strategy on the back of a sub-2-bps effect would be
-reckless. It encodes what was measured, and leaves the old path alone until
-someone deliberately switches it.
+Flow reads delta as mildly contrarian, per ``DELTA_IS_MOMENTUM = False``.
+The default setups in ``maya.strategy.setups`` use that same sign: a long
+wants negative delta. The ``*_cvd_flip`` setups keep the old momentum
+confirmation and stay off unless ``MAYA_CVD_FLIP_SETUPS_ENABLED`` is set.
 """
 from __future__ import annotations
 

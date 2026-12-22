@@ -79,6 +79,12 @@ struct RunStats: Decodable {
     let totalFees: Double?
     /// null when there are no losing trades yet (the API sends null, not inf).
     let profitFactor: Double?
+    /// Average win / average loss. Null when nothing has lost yet.
+    let payoffRatio: Double?
+    /// Win rate, in percent, that breaks even at ``payoffRatio``.
+    let breakevenWinRate: Double?
+    /// Percent gain that climbs back to the equity peak after the drawdown.
+    let recoveryGainPct: Double?
 }
 
 struct ScanEntry: Decodable, Identifiable {

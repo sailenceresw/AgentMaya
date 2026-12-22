@@ -367,6 +367,12 @@ public class MainActivity extends Activity {
             stats.addView(metric("Profit factor", run.isNull("profit_factor")
                     ? "∞ (no losses)"
                     : String.format(Locale.US, "%.2f", run.optDouble("profit_factor")), cPrimary));
+            stats.addView(metric("Payoff", run.isNull("payoff_ratio")
+                    ? "—" : String.format(Locale.US, "%.2f", run.optDouble("payoff_ratio")), cPrimary));
+            stats.addView(metric("Breakeven win rate", run.isNull("breakeven_win_rate")
+                    ? "—" : String.format(Locale.US, "%.1f%%", run.optDouble("breakeven_win_rate")), cPrimary));
+            stats.addView(metric("Gain to recover", run.isNull("recovery_gain_pct")
+                    ? "—" : String.format(Locale.US, "%.1f%%", run.optDouble("recovery_gain_pct")), cPrimary));
         }
         stats.addView(metric("Trades today", String.valueOf(acc.getInt("trades_today")), cPrimary));
         stats.addView(metric("Loss streak", String.valueOf(acc.getInt("consecutive_losses")), cPrimary));

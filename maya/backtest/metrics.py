@@ -24,6 +24,15 @@ class BacktestMetrics:
     max_drawdown_pct: float
     sharpe_annualized: float
     expectancy: float
+    # Average win divided by average loss. None when nothing has lost yet:
+    # there is no payoff to divide by, and Infinity is not a useful report.
+    payoff_ratio: float | None = None
+    # Win rate, in percent, that breaks even at ``payoff_ratio``.
+    # ``100 / (1 + payoff)``. None when the payoff is unknown.
+    breakeven_win_rate: float | None = None
+    # Percent gain required to climb back to the peak after ``max_drawdown_pct``.
+    # A 20% drawdown needs 25%. None when the drawdown wiped the account.
+    recovery_gain_pct: float | None = None
     # Round-trip fees charged across all trades. PnL above is already net of
     # them; gross = total_pnl_usdt + total_fees.
     total_fees: float = 0.0
@@ -64,6 +73,39 @@ def _max_drawdown_pct(equity_series: list[float]) -> float:
     return max_dd
 
 
+def payoff_and_breakeven(win_pnls: list[float], loss_pnls: list[float],
+                         ) -> tuple[float | None, float | None]:
+    """Payoff ratio and the win rate (percent) that breaks even at that payoff.
+
+    Losses are passed as positive amounts (how much a loss cost). No losses
+    means the ratio is undefined: a run of only winners does not tell you
+    what win rate would pay for a loser. No wins against real losses is a
+    payoff of 0, which breaks even only if every future trade wins.
+    """
+    if not loss_pnls:
+        return None, None
+    avg_loss = sum(loss_pnls) / len(loss_pnls)
+    if avg_loss <= 0:
+        return None, None
+    avg_win = sum(win_pnls) / len(win_pnls) if win_pnls else 0.0
+    payoff = avg_win / avg_loss
+    return payoff, 100.0 / (1.0 + payoff)
+
+
+def recovery_gain_pct(max_drawdown_pct: float) -> float | None:
+    """Percent gain that gets back to the peak after a drawdown of this size.
+
+    ``d / (1 - d)`` with ``d`` the drawdown as a fraction. 50% down needs
+    100% up. A drawdown of the whole account has no finite recovery.
+    """
+    if max_drawdown_pct <= 0:
+        return 0.0
+    if max_drawdown_pct >= 100.0:
+        return None
+    dd = max_drawdown_pct / 100.0
+    return dd / (1.0 - dd) * 100.0
+
+
 def _sharpe_annualized(daily_returns: list[float]) -> float:
     if len(daily_returns) < 2:
         return 0.0
@@ -97,6 +139,16 @@ def compute_metrics(daily_equity: dict[int, float], trade_rows: list,
     gross_profit = sum(r["pnl_usdt"] for r in wins)
     gross_loss = -sum(r["pnl_usdt"] for r in losses)
     total_pnl = sum(r["pnl_usdt"] for r in trade_rows)
+    payoff, breakeven = payoff_and_breakeven(
+        [r["pnl_usdt"] for r in wins], [abs(r["pnl_usdt"]) for r in losses])
+    # The first recorded close can already be below the equity the run
+    # started with. Measuring drawdown only inside the recorded points would
+    # call that opening loss a flat curve and report no recovery needed.
+    drawdown_series = equity_series
+    if equity_series and equity_series[0] < start_equity:
+        drawdown_series = [start_equity, *equity_series]
+    drawdown = _max_drawdown_pct(drawdown_series)
+    recover = recovery_gain_pct(drawdown)
 
     return BacktestMetrics(
         trades=n,
@@ -105,9 +157,12 @@ def compute_metrics(daily_equity: dict[int, float], trade_rows: list,
         total_pnl_usdt=round(total_pnl, 2),
         start_equity=start_equity,
         end_equity=round(end_equity, 2),
-        max_drawdown_pct=round(_max_drawdown_pct(equity_series), 2),
+        max_drawdown_pct=round(drawdown, 2),
         sharpe_annualized=round(_sharpe_annualized(daily_returns), 2),
         expectancy=round(total_pnl / n, 2) if n else 0.0,
+        payoff_ratio=round(payoff, 2) if payoff is not None else None,
+        breakeven_win_rate=round(breakeven, 2) if breakeven is not None else None,
+        recovery_gain_pct=round(recover, 2) if recover is not None else None,
         total_fees=round(sum((r["fees_usdt"] or 0.0) for r in trade_rows
                              if "fees_usdt" in r.keys()), 2),
         equity_curve=[(d, daily_equity[d]) for d in days_sorted],

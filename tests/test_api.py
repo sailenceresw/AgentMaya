@@ -172,7 +172,7 @@ def test_status_reports_real_account_state(live_api):
     data = json.loads(body)["data"]
     assert data["account"]["equity"] == pytest.approx(nodes.risk.account.equity, abs=0.01)
     assert data["run"]["trades"] == 1
-    assert data["config"]["leverage"] == 10
+    assert data["config"]["leverage"] == 5
     assert data["config"]["sizing_mode"] == "margin"
 
 

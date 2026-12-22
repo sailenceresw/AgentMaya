@@ -355,7 +355,8 @@ because the venue liquidates first and keeps the whole margin. That is the
 one way a trade could lose more than its sized risk. The estimate is
 `1/leverage − 1.25%` maintenance margin (Hyperliquid's BTC figure, the more
 conservative of the two venues), and the stop must sit within 80% of that
-distance. At the default and maximum 10x, stops wider than 7% are refused.
+distance. At 5x (the default) liquidation is about 18.75% away, so stops wider
+than 15% are refused. At the 10x maximum, stops wider than 7% are refused.
 
 What is **still** unverified, and cannot be until the sub-account holds funds:
 
@@ -446,7 +447,11 @@ venue hours. Testnet first.
 | `MAYA_PULSE_TTL_S` | `900` | Pulse cache lifetime, failures included |
 
 `MAYA_MODE=testnet` maps to Hyperliquid testnet, `live` to mainnet. Live still
-requires `MAYA_LIVE_CONFIRM=I_UNDERSTAND_THE_RISK`.
+requires `MAYA_LIVE_CONFIRM=I_UNDERSTAND_THE_RISK`, and live equity under $100
+is refused. A MetaMask dry run (`MAYA_PERPS_DRY_RUN=true` with
+`MAYA_HL_BROKER=mm`) never submits, so it may still rehearse on an empty
+wallet. The Hyperliquid SDK broker ignores that flag and still signs, so it
+is not exempt.
 
 ## Risk rules and small accounts
 
@@ -455,38 +460,45 @@ them, and the risk code imports no LLM.
 
 | Limit | Value |
 |---|---|
-| Risk per trade | 3% of equity, and never more than $20 |
+| Risk per trade | 0.5% of equity by default (`MAYA_RISK_PER_TRADE_PCT`), never more than 1% or $20, whichever is smaller |
 | Position notional | 10x equity |
-| Leverage | 10x maximum, isolated margin |
+| Leverage | 5x default, 10x maximum, isolated margin |
 | Trades per day | 10 |
-| Daily loss | 10% of the day's starting equity, lifts the next UTC day |
-| Weekly loss | 8% of the week's starting equity |
+| Daily loss | 3% of the day's starting equity, lifts the next UTC day |
+| Weekly loss | 6% of the week's starting equity |
 | Minimum R:R | 1:4, and at least 2.5 after fees |
 | Fee gate | fees may take at most 20% of the move to target (target at least 5 round trips) |
 | Equity floor | $50, or half the starting equity if that is smaller |
+| Live account | refused under $100 of equity (a MetaMask dry run is the exception; the SDK path is not) |
 
-The weekly limit was not part of the change that raised the daily one, so it
-is now the tighter of the two. A day that loses 8% or more halts trading until
-the next week, and the 10% daily limit only acts alone when the week is
-already in profit. Raise `WEEKLY_LOSS_LIMIT_PCT` if that is not what you want.
+The weekly limit is 6% of the week's starting equity, twice the daily limit.
+Each day is measured from that day's own open, so two days that each lose
+exactly 3% leave the week down about 5.9% and do not, by themselves, trip the
+weekly halt. A further loss that week does. One bad day still halts until
+tomorrow.
 
-For a $10 account at 10x:
+Live mode (`MAYA_MODE=live`, orders actually submitted) refuses to start when
+equity is under $100, and also when the exchange balance could not be read.
+A missing USDT row is not treated as the configured `MAYA_START_EQUITY`.
+At that size a round trip's fees are a large share of the risk on the trade.
+A MetaMask dry run never submits, so it may still rehearse on an empty
+wallet. The SDK broker does not honor that flag. Simulation and paper are
+not subject to the $100 floor.
+
+A $10 account can still be simulated:
 
 ```bash
-MAYA_START_EQUITY=10 MAYA_SIZING_MODE=risk_pct MAYA_RISK_PER_TRADE_PCT=3 \
-MAYA_LEVERAGE=10 python -m maya
+MAYA_START_EQUITY=10 MAYA_SIZING_MODE=risk_pct python -m maya
 ```
 
-`risk_pct` sizes each trade as `(equity x 3%) / stop distance`, so a 0.5% stop
-gives a $60 position and anything tighter than 0.3% is capped at $100.
-Hyperliquid rejects orders under $10 notional, which a $10 account clears at
-any stop tighter than 3%.
+`risk_pct` sizes each trade as `(equity x 0.5%) / stop distance`, so a 0.5%
+stop on $10 gives a $10 position. The 1% cap is $0.10 of risk; a stop tighter
+than 0.1% is capped at $100 notional. This is not a live configuration.
 
-Fees are the hard part at this size. A $100 round trip costs about $0.10 at
-Binance taker rates and up to $0.26 through MetaMask, against $0.30 of risk.
-Maya logs a `fee drag` warning whenever a round trip costs more than 1% of
-equity. The warning does not block the trade; the fee gate above is what
-rejects trades that fees would eat.
+Fees are still the hard part on a small simulated account. Maya logs a
+`fee drag` warning whenever a round trip costs more than 1% of equity. The
+warning does not block the trade; the fee gate above is what rejects trades
+that fees would eat. Live trading is refused entirely under $100.
 
 ### Profit protection
 
@@ -528,7 +540,7 @@ id, setup, direction, a reason code and one sentence. The codes are
 
 Before each entry the `learning` node (Mentor) looks up past trades of the
 same setup and direction whose confluence factors overlap by at least 75%.
-With five or more such trades and a win rate under 20%, it drops the entry and
+With twenty or more such trades and a win rate under 20%, it drops the entry and
 logs why. It runs before the risk layer, cannot approve or size anything, and
 `MAYA_LESSONS_VETO_ENABLED=false` turns it off. Its effect on results has not
 been measured.
@@ -1074,10 +1086,13 @@ python -m maya.backtest.monte_carlo --compound --days 252     # annual path inst
 python -m maya.backtest.monte_carlo --json                    # machine-readable
 ```
 
-### A $10 account under the current limits
+### A $10 account under the limits of 2026-11-16
 
-Re-run on 2026-11-16 with the current `RiskLimits` (10x, 10 trades a day, 10%
-daily halt, 8% weekly halt, 10x notional cap):
+Re-run on 2026-11-16 under the limits then in force (10x, 10 trades a day,
+10% daily halt, 8% weekly halt, 10x notional cap, and 3% risk in the command
+below). Those are not the current defaults. The risk table above is: 0.5%
+default risk, 1% cap, 3% daily, 6% weekly, 5x leverage, and live mode refuses
+equity under $100. The rows below were not regenerated.
 
 ```bash
 python -m maya.backtest.monte_carlo --start-equity 10 --risk-model fixed_pct \
@@ -1140,8 +1155,8 @@ The system sizes positions one of two ways, set by `MAYA_SIZING_MODE`:
 | `risk` | size so a stop-out loses `MAYA_RISK_PER_TRADE_USD` | `risk / stop distance` | margin locked only |
 | `risk_pct` | size so a stop-out loses `MAYA_RISK_PER_TRADE_PCT` of equity | `equity x pct / stop distance` | margin locked only |
 
-Defaults are **$20 margin at 10x = $200 notional**. On a 0.7% stop that risks
-**$1.40** per trade, 0.14% of a $1,000 account.
+Defaults are **$20 margin at 5x = $100 notional**. On a 0.7% stop that risks
+**$0.70** per trade, 0.07% of a $1,000 account.
 
 > **Leverage is not risk.** In `risk` mode, position size comes from the stop
 > distance, so 5x and 10x produce *identical* P&L — leverage only changes how
@@ -1175,22 +1190,25 @@ regardless of win rate.
 **It now models what it claimed to model.** Two corrections changed its
 conclusions substantially:
 
-1. **Sizing.** It used to simulate `RiskLimits.MAX_RISK_PER_TRADE_PCT` (0.5%
-   of equity) — a constant marked "legacy" that *nothing in the live system
-   reads*. The risk manager passes `Settings.risk_per_trade_usd` ($20) to
+1. **Sizing.** It used to simulate a fixed 0.5% of equity and call that
+   `RiskLimits.MAX_RISK_PER_TRADE_PCT`. The live risk manager, in the default
+   `margin` mode, passes `Settings.risk_per_trade_usd` ($20) to
    `calculate_position_notional`, which on the $1,000 default equity is **2%
-   per trade, four times more**. Fixed-USD risk also means risk-as-%-of-equity
+   per trade** before the hard cap. That cap is now 1% of equity or $20,
+   whichever is smaller, and every sizing mode is clamped by it. The
+   `risk_pct` default is 0.5%. Fixed-USD risk also means risk-as-%-of-equity
    *rises as you lose*, which fixed-percent modeling cannot express.
-2. **The risk limits are simulated.** The 3% daily halt, the 2-consecutive-loss
-   cooldown, the 8% weekly kill switch, the notional cap and the equity floor
-   are all enforced per simulated day. They used to be listed as known
+2. **The risk limits are simulated.** The daily loss halt, the 2-consecutive-loss
+   cooldown, the weekly loss limit, the notional cap and the equity floor
+   are all enforced per simulated day from `RiskLimits` (currently 3% daily
+   and 6% weekly; the 2026-11-16 rows above used 10% and 8%). They used to be listed as known
    omissions — tolerable at 0.5% risk, where six losses fit inside the daily
    limit, but not at 2%, where **two losing trades already exceed it**. The
    cooldown alone now ends ~32% of trading days, because
    `RiskManager.on_trade_closed` resets `consecutive_losses` *only on a win* —
    so a run sitting at 2+ losses re-arms the cooldown on every further loss.
 
-At the **current defaults** ($20 margin at 10x, notional $200, risking $1.40 a
+At the **defaults of that re-run** ($20 margin at 10x, notional $200, risking $1.40 a
 trade) the **mean day is +0.20%** at the assumed 45% win rate — you are
 risking 0.14% of the account per trade, so the account cannot move fast.
 Switch to `--risk-model fixed_usd --risk-usd 20` (risking $20 instead of

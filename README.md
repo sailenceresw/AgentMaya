@@ -149,20 +149,23 @@ profit factor 0.38).
 
 Two findings worth knowing before changing anything:
 
-- **The CVD confirmation has the wrong sign.** Positive delta preceded
-  *negative* forward returns in 8 of 8 sub-periods on BTC and SOL — short-term
-  mean reversion. But `liquidity_sweep_choch` and `compression_breakout` both
-  require `cvd_1m > 0` to confirm a **long**. `maya/agents/flow.py` encodes the
-  measured reading; the legacy setups are deliberately left untouched.
+- **CVD is read as mean-reverting.** Positive delta preceded *negative*
+  forward returns in 8 of 8 sub-periods on BTC and SOL. The default setups
+  (`liquidity_sweep_choch`, `compression_breakout`) confirm a long only when
+  delta is negative, and a short only when it is positive. `maya/agents/flow.py`
+  uses the same reading. The old momentum confirmation (`cvd_1m > 0` for a
+  long) remains as the `*_cvd_flip` setups and stays off unless
+  `MAYA_CVD_FLIP_SETUPS_ENABLED=true`.
 - **The effect is ~1 bps against ~10 bps of round-trip taker cost**, and it is
   what makers earn and takers pay. Capturing it needs post-only limit entries,
   not market orders.
 
 Do not tune thresholds or add indicators to fix this — nine factors have been
-measured and none discriminate. The open directions are: flip the CVD sign and
-re-test, move to maker execution, or change the premise entirely. The first
-two are now declared as hypotheses (`cvd_flip`, `maker_cvd_reversion`) and
-have not been run; see the results table below.
+measured and none discriminate. The measured sign is what the default setups
+use. Maker execution was tested and lost to adverse selection
+(`maker_cvd_reversion` in the table). The registered `cvd_flip` hypothesis,
+which would put the legacy momentum sign back through the research harness,
+has not been run.
 
 ## Results: what has been tested since
 
@@ -198,15 +201,17 @@ round-trip cost. Post-only fills showed adverse selection. No edge after fees.
 
 What was added alongside the harness, all off by default unless noted:
 
-- Risk rules for a small account: 3% risk per trade, 10 trades a day, 10%
-  daily loss limit, 10x leverage and notional cap. These are on, and three of
-  them are looser than before.
+- Risk defaults for a system that has not passed the research gates: 0.5% of
+  equity per trade, hard cap 1% or $20 (the smaller one), 3% daily loss, 6%
+  weekly loss, 5x leverage. Live mode refuses equity under $100. Ten trades a
+  day and a 10x notional cap are unchanged.
 - A stop that locks in breakeven plus fees after +3R. On. A trailing stop
   measured in the trade's own stop distance is available and off.
-- A lesson saved for every losing trade, and a veto on setups whose context
-  has a losing record. On.
+- A lesson saved for every losing trade, and a veto once 20 or more similar
+  trades won under 20% of the time. On.
 - A 15m bias filter and a 15-second order-flow trigger.
-- Two setups with the CVD confirmation reversed.
+- Default setups confirm with mean-reverting CVD. The legacy momentum
+  confirmation is the `*_cvd_flip` setups, and it is off.
 - Post-only entry simulation for paper and backtest runs.
 - A Kronos forecast as one more input to the signal agent.
 - A Hyperliquid testnet broker on the official SDK. Not yet run against the
@@ -221,13 +226,9 @@ Open, in the order they should happen:
 1. Download the data and run the runnable hypotheses. Record every result.
 2. Run `python -m maya.check_hyperliquid --smoke` on Hyperliquid testnet and
    fix whatever the first real responses show.
-3. Decide whether the weekly loss limit (8%) should stay tighter than the
-   daily one (10%). In simulation the daily limit never fires on a $10
-   account and the weekly one halts most weeks (see the Monte Carlo section
-   of `docs/RUNNING.md`).
-4. Get trade-level history so `mtf_15s_trigger` can be tested.
-5. Install Kronos and run `kronos_small_15m`.
-6. Add a position monitor for the Hyperliquid SDK path, so exits are booked
+3. Get trade-level history so `mtf_15s_trigger` can be tested.
+4. Install Kronos and run `kronos_small_15m`.
+5. Add a position monitor for the Hyperliquid SDK path, so exits are booked
    at the real fill price.
 
 Not before real money:
