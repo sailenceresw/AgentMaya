@@ -714,7 +714,7 @@ class TelegramBot:
             pending = self.client.get_updates(None, timeout=0)
         except TelegramError as exc:
             logger.warning("telegram: could not skip old messages: {}", exc)
-            return 0
+            return -1
         if pending:
             self._offset = pending[-1]["update_id"] + 1
         return len(pending)
@@ -724,9 +724,16 @@ class TelegramBot:
             self.client.set_my_commands(COMMANDS)
         except TelegramError as exc:   # only the "/" menu is missing; commands still work
             logger.warning("telegram: could not set the command menu: {}", exc)
-        skipped = self.skip_backlog()
-        if skipped:
-            logger.info("telegram: ignored {} message(s) sent before start", skipped)
+        # Do not poll for commands until the startup skip succeeds. A failed
+        # skip leaves _offset unset, and the next getUpdates would replay a
+        # /halt confirm typed while Maya was stopped.
+        while not self._stop.is_set():
+            skipped = self.skip_backlog()
+            if skipped >= 0:
+                if skipped:
+                    logger.info("telegram: ignored {} message(s) sent before start", skipped)
+                break
+            self._stop.wait(5)
         while not self._stop.is_set():
             try:
                 updates = self.client.get_updates(self._offset)

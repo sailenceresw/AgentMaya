@@ -258,12 +258,14 @@ class HyperliquidSDKBroker:
                     f"mid: {bids:g} bid / {asks:g} ask for size {size:g}")
         return None
 
-    def _fill_keys(self) -> set[tuple]:
+    def _fill_keys(self) -> set[tuple] | None:
         try:
             return {(f.get("oid"), f.get("px"), f.get("sz"), f.get("time"))
                     for f in self.info.user_fills(self.address)}
         except Exception:  # noqa: BLE001 - only used to tell new fills from old
-            return set()
+            # None, not empty: an empty snapshot would treat every older fill
+            # for this coin as new and blend the entry into the exit price.
+            return None
 
     def _open_orders(self, coin: str | None = None) -> list[dict]:
         coin = coin or self.coin
@@ -298,15 +300,21 @@ class HyperliquidSDKBroker:
                     latency_ms, assumed_px, slip_bps)
         return agg
 
-    def _exit_fills(self, own: set[int], seen: set[tuple]) -> list[dict]:
+    def _exit_fills(self, own: set[int], seen: set[tuple] | None) -> list[dict]:
         """This trade's exit fills: its own stop or target, or fills that
         appeared during this close. Regression: the newest fill for the coin
         was taken, which after a refused close was the ENTRY fill, and on
-        PUMP an older trade's exit (77489 @ 0.0026, logged three times)."""
-        return [f for f in self.info.user_fills(self.address)
-                if f.get("coin") == self.coin
-                and (f.get("oid") in own
-                     or (f.get("oid"), f.get("px"), f.get("sz"), f.get("time")) not in seen)]
+        PUMP an older trade's exit (77489 @ 0.0026, logged three times).
+
+        If the pre-close snapshot failed, ``seen`` is None and only this
+        trade's own stop/target oids are trusted.
+        """
+        fills = [f for f in self.info.user_fills(self.address) if f.get("coin") == self.coin]
+        if seen is None:
+            return [f for f in fills if f.get("oid") in own]
+        return [f for f in fills
+                if f.get("oid") in own
+                or (f.get("oid"), f.get("px"), f.get("sz"), f.get("time")) not in seen]
 
     # -- orders ------------------------------------------------------------- #
     def _trigger(self, is_buy: bool, size: float, trigger_px: float, tpsl: str) -> int | None:
@@ -348,6 +356,13 @@ class HyperliquidSDKBroker:
             # added it to the stuck one.
             logger.critical("[HL] venue already holds {} {}; no new entry until it is "
                             "closed", held, self.coin)
+            return False
+        leftover = self._open_orders()
+        if leftover:
+            # A reduce-only stop or target left from the previous trade can
+            # fire against this new position and close it unasked.
+            logger.critical("[HL] {} still has {} open order(s); no new entry until "
+                            "they are cancelled", self.coin, len(leftover))
             return False
         ratio = self._price_ratio()
         if ratio is None:
@@ -445,7 +460,8 @@ class HyperliquidSDKBroker:
                             "Close it by hand.", self.coin, reason or "no reason given")
         return flat
 
-    def close_position(self, pos: Position, price: float, reason: str) -> bool:
+    def close_position(self, pos: Position, price: float, reason: str, *,
+                       flatten: bool = True) -> bool:
         """Close at the venue. False if the venue still shows the position.
 
         On False the stop and target stay where they are and the caller
@@ -453,12 +469,24 @@ class HyperliquidSDKBroker:
         2026): a refused close was followed by cancelling both orders and
         journaling the trade as closed; the unprotected HYPE short was then
         liquidated a day later.
+
+        ``flatten=False`` is the monitor's venue-close path: two earlier
+        flat reads are not enough if the position has since recovered, and
+        this call must not market-close a live trade.
         """
-        self._use(pos.symbol)          # a no-op for the coin it opened; listed, since it did
+        if not self._use(pos.symbol):
+            logger.critical("[HL] cannot switch to {} to close; leaving the previous "
+                            "coin untouched", pos.symbol)
+            return False
         self.last_exit = None
         started = self._clock()
         seen = self._fill_keys()
-        if abs(self.position_size()) > 0:
+        held = abs(self.position_size())
+        if held > 0:
+            if not flatten:
+                logger.warning("[HL] {} is open again at the venue; not booking a "
+                               "venue close and not flattening", self.coin)
+                return False
             # The engine decided to close (time limit, shutdown) or its candle
             # check ran ahead of the venue's trigger. Close what is there.
             if not self._flatten():
@@ -477,11 +505,12 @@ class HyperliquidSDKBroker:
             self.leftover_orders = [int(o["oid"]) for o in self._open_orders()]
         except Exception as exc:  # noqa: BLE001 - the check itself must not break the close
             logger.warning("[HL] could not re-check open orders after the close: {}", exc)
-            self.leftover_orders = []
+            self.leftover_orders = [-1]
         if self.leftover_orders:
             logger.critical("[HL] {} order(s) still open on {} after the close: {}. Cancel "
                             "them by hand; they could close a later position.",
                             len(self.leftover_orders), self.coin, self.leftover_orders)
+            return False
         own = {self._stop_oid, self._tp_oid} - {None}
         exits = self._exit_fills(own, seen)
         # The venue can list a fill a moment after the position reads flat.

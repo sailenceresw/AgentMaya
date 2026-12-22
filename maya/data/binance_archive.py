@@ -20,10 +20,13 @@ import sys
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Callable
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
+
+from maya.backtest.data_loader import _save_csv
 
 BUCKET = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision"
 FILES = "https://data.binance.vision"
@@ -149,6 +152,20 @@ def drop_dead_bars(rows: list[list]) -> list[list]:
     return [r for r in rows if r[5] and float(r[5]) > 0]
 
 
+def rewrite_live_klines(rows: list[list], path: str) -> list[list]:
+    """Drop zero-volume bars and rewrite ``path`` when the cache would lie.
+
+    An all-dead window must still replace the cache. Leaving those bars in
+    place would let later research treat a flat untraded series as prices.
+    """
+    live = drop_dead_bars(rows)
+    if len(live) != len(rows) or (live and not Path(path).exists()):
+        print(f"{path}: {len(rows) - len(live)} zero-volume bars dropped",
+              file=sys.stderr)
+        _save_csv(live, path)
+    return live
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
@@ -164,9 +181,7 @@ def main(argv: list[str] | None = None) -> int:
     # Coins still listed come from the REST API (it reaches today; the
     # archive's monthly files stop at the last full month). Coins the API
     # no longer serves come from the archive.
-    from pathlib import Path
-
-    from maya.backtest.data_loader import _save_csv, fetch_historical_klines, klines_cache_path
+    from maya.backtest.data_loader import fetch_historical_klines, klines_cache_path
     from maya.backtest.funding import fetch_funding_rates
     from maya.config import get_settings
     from maya.research.__main__ import _ms
@@ -185,11 +200,10 @@ def main(argv: list[str] | None = None) -> int:
             if not rows:
                 source = "archive"
                 rows = archive_klines(sym, tf, start, end)
-            live = drop_dead_bars(rows)
-            if live and len(live) != len(rows) or (live and not Path(path).exists()):
+            live = rewrite_live_klines(rows, path)
+            if len(live) != len(rows):
                 print(f"{sym} {tf}: {len(rows) - len(live)} zero-volume bars dropped",
                       file=sys.stderr)
-                _save_csv(live, path)
         fpath = f"data/funding_{sym}_{start}_{end}.csv"
         if not Path(fpath).exists():
             fr = [] if source == "archive" else fetch_funding_rates(

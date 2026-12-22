@@ -188,7 +188,8 @@ class ExecutionEngine:
             )
             return True
 
-    def _close(self, exit_price: float, ts: int, reason: str) -> TradeResult | None:
+    def _close(self, exit_price: float, ts: int, reason: str, *,
+               flatten: bool = True) -> TradeResult | None:
         """Close the position. None if the venue refused: the position is
         kept, nothing is journaled, and the next candle tries again.
 
@@ -198,7 +199,10 @@ class ExecutionEngine:
         """
         pos = self.position
         assert pos is not None
-        if self.broker.close_position(pos, exit_price, reason) is False:
+        close = self.broker.close_position
+        refused = (close(pos, exit_price, reason, flatten=flatten) if not flatten
+                   else close(pos, exit_price, reason)) is False
+        if refused:
             logger.critical("{} {} close ({}) refused by the venue; position kept open, "
                             "retrying next candle", pos.symbol, pos.direction, reason)
             return None
@@ -428,7 +432,9 @@ class ExecutionEngine:
             pos = self.position
             if pos is None:
                 return None
-            return self._close(pos.stop_loss, ts, "stop_loss")
+            # Do not flatten: two earlier flat reads can recover, and a
+            # market close here would exit a live trade the venue still holds.
+            return self._close(pos.stop_loss, ts, "stop_loss", flatten=False)
 
     def reconcile_external_close(self, exit_price: float, ts: int, reason: str,
                                   fees_usdt: float | None = None) -> TradeResult | None:

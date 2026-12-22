@@ -84,6 +84,17 @@ def test_zero_volume_bars_after_a_delisting_are_dropped():
     assert arc.drop_dead_bars(rows) == rows[:1]
 
 
+def test_an_all_dead_window_replaces_the_cached_zero_volume_bars(tmp_path):
+    path = tmp_path / "dead.csv"
+    dead = [[1, 0.77, 0.77, 0.77, 0.77, 0.0, 0.0],
+            [2, 0.77, 0.77, 0.77, 0.77, 0.0, 0.0]]
+    path.write_text("timestamp,open,high,low,close,volume,taker_buy_volume\n"
+                    "1,0.77,0.77,0.77,0.77,0.0,0.0\n")
+    assert arc.rewrite_live_klines(dead, str(path)) == []
+    text = path.read_text()
+    assert "0.77" not in text
+
+
 def test_point_in_time_keeps_only_that_years_members():
     s = [Sample(_ms(2022, 3, 1), 0.01, "LUNAUSDT", -1, 1),    # member in 2022
          Sample(_ms(2023, 3, 1), 0.01, "LUNAUSDT", -1, 1),    # gone by 2023

@@ -263,6 +263,36 @@ def test_messages_sent_while_maya_was_down_are_ignored():
     assert bot.skip_backlog() == 1 and bot._offset == 11
 
 
+def test_a_failed_startup_skip_does_not_replay_a_stale_halt():
+    """If the first getUpdates fails, the command loop must retry the skip
+    instead of handling a /halt confirm typed while Maya was stopped."""
+    stale = [{"update_id": 10, "message": {"text": "/halt confirm", "chat": {"id": CHAT}}}]
+
+    class FlakyHttp(FakeHttp):
+        def __init__(self):
+            super().__init__(updates=[stale])
+            self.fail_once = True
+
+        def __call__(self, url, data, headers, timeout):
+            method = url.rsplit("/", 1)[-1]
+            if method == "getUpdates" and self.fail_once:
+                self.fail_once = False
+                raise OSError("telegram timeout")
+            return super().__call__(url, data, headers, timeout)
+
+    bot, http, _, halts = _bot(http=FlakyHttp())
+    bot.start()
+    try:
+        deadline = time.time() + 8
+        while time.time() < deadline and bot._offset is None:
+            time.sleep(0.05)
+        time.sleep(0.2)
+    finally:
+        bot.stop("bye")
+    assert bot._offset == 11
+    assert halts == []
+
+
 def test_running_bot_delivers_start_command_reply_and_stop():
     live = [{"update_id": 1, "message": {"text": "/status", "chat": {"id": CHAT}}}]
     http = FakeHttp(updates=[[], live])          # backlog empty, then one command

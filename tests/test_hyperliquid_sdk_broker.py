@@ -403,9 +403,10 @@ def test_orders_a_refused_cancel_leaves_behind_are_reported():
     broker = _broker(venue)
     broker.open_position(_intent(), 0.001, 10)
     venue.cancel = lambda name, oid: {"status": "err", "response": "API wallet does not exist"}
-    broker.close_position(_pos(), 60200.0, "max_duration")
+    assert broker.close_position(_pos(), 60200.0, "max_duration") is False
     assert venue.size == 0 and sorted(broker.leftover_orders) == sorted(venue.orders)
     assert len(broker.leftover_orders) == 2                # the stop and the target
+    assert broker.open_position(_intent(), 0.001, 10) is False
 
 
 def test_a_clean_close_reports_no_leftovers():
@@ -677,6 +678,65 @@ def test_monitor_reports_a_venue_target_as_a_take_profit():
     monitor._poll_once()
     monitor._poll_once()
     assert journal.rows[0].reason == "take_profit" and journal.rows[0].result == "win"
+
+
+def test_monitor_does_not_flatten_a_position_that_reappears():
+    """Two empty venue reads can recover. Booking that as a close must not
+    market-close the live position or cancel its stop and target."""
+    venue = _Venue()
+    eng, monitor, journal, _ = _monitored(venue)
+    real = venue.user_state
+    reads = {"n": 0}
+
+    def recovers(address):
+        reads["n"] += 1
+        if reads["n"] <= 2:
+            return {"assetPositions": [], "marginSummary": {"accountValue": "50.0"},
+                    "withdrawable": "40.0"}
+        return real(address)
+
+    venue.user_state = recovers
+    monitor._poll_once()
+    monitor._poll_once()
+    assert eng.position is not None and journal.rows == []
+    assert venue.size == 0.001 and venue.orders
+    assert ("market_close", "BTC") not in venue.calls
+
+
+def test_failed_fill_snapshot_does_not_blend_older_fills_into_the_exit():
+    venue = _Venue()
+    broker = _broker(venue)
+    broker.open_position(_intent(), 0.001, 10)
+    stop_oid = broker._stop_oid
+    venue.fills.append({"coin": "BTC", "oid": 1, "px": "50000", "sz": "0.001",
+                        "fee": "0.01", "time": 0})          # an older trade
+    venue.size = 0.0
+    venue.orders.pop(stop_oid, None)
+    venue.fills.append({"coin": "BTC", "oid": stop_oid, "px": "59500", "sz": "0.001",
+                        "fee": "0.02", "time": 2})
+    real = venue.user_fills
+    calls = {"n": 0}
+
+    def first_read_fails(address):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ConnectionError("user_fills unavailable")
+        return real(address)
+
+    venue.user_fills = first_read_fails
+    assert broker.close_position(_pos(), 59700.0, "stop_loss") is True
+    assert broker.last_exit is not None
+    assert broker.last_exit.price == 59500.0
+    assert broker.last_exit.size == 0.001
+
+
+def test_failed_coin_switch_does_not_close_the_previous_coin():
+    venue = _Venue()
+    broker = _broker(venue)
+    assert broker.open_position(_intent(), 0.001, 10) is True
+    missing = Position("NOPEUSDT", "long", "s", 1.0, 0.9, 1.2, 1.0, 1.0, 10, 0, 8, 5.0)
+    assert broker.close_position(missing, 1.0, "max_duration") is False
+    assert broker.coin == "BTC" and venue.size == 0.001 and venue.orders
 
 
 def test_monitor_never_books_on_an_unreadable_or_open_venue():
