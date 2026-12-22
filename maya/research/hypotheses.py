@@ -7,6 +7,8 @@ row for the old result stays either way.
 from __future__ import annotations
 
 from maya.data.models import Candle
+from maya.research import alt_edges as _alt
+from maya.research import daily_edges as _daily
 from maya.research.costs import Sample, SampleList
 from maya.research.harness import Hypothesis
 from maya.signals.indicators import delta_for
@@ -304,4 +306,221 @@ register(Hypothesis(
     generate=lambda data: pipeline_samples(
         data, profit_trail_mode="r", profit_trail_r=1.0, profit_trail_start_r=2.0),
     timeframe="1m",
+))
+
+
+# -- Alternative edges (non-CVD): fixed a priori from crypto mom / breakout ----- #
+# Lookbacks and holds chosen before any result. Non-overlapping samples.
+
+register(Hypothesis(
+    id="ts_mom_sma48_1h_hold24_taker",
+    description="Time-series momentum: long above SMA(48) on 1h, short below; "
+                "hold 24h non-overlapping; taker costs. Classic crypto TS mom.",
+    generate=lambda data: _alt.ts_mom_sma(data, lookback=48, hold=24),
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="ts_mom_sma168_1h_hold24_taker",
+    description="Time-series momentum: long above SMA(168) (~1w) on 1h, short below; "
+                "hold 24h non-overlapping; taker costs.",
+    generate=lambda data: _alt.ts_mom_sma(data, lookback=168, hold=24),
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="ts_mom_ret168_1h_hold24_taker",
+    description="Sign of past 168h return on 1h bars; hold 24h non-overlapping; taker.",
+    generate=lambda data: _alt.ts_mom_past_return(data, lookback=168, hold=24),
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="donchian_breakout_48_1h_hold24_taker",
+    description="Donchian 48-bar breakout on 1h (channel excludes current bar); "
+                "hold 24h non-overlapping; taker costs.",
+    generate=lambda data: _alt.donchian_breakout(data, channel=48, hold=24),
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="xs_mom_ret24_1h_hold24_taker",
+    description="Cross-sectional: long strongest / short weakest of BTC-ETH-SOL by "
+                "24h return; hold 24h; taker. Equal-weight two-leg return.",
+    generate=lambda data: _alt.cross_sectional_mom(data, lookback=24, hold=24),
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="atr_compress_breakout_1h_hold12_maker",
+    description="20-bar Donchian breakout only when ATR(14)/close is at a 20-bar low; "
+                "hold 12h; maker costs (60% fill).",
+    generate=lambda data: _alt.atr_compress_breakout(
+        data, atr_len=14, compress_lookback=20, hold=12),
+    cost="maker",
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="funding_carry_8h_maker",
+    description="Fade funding payers every settlement (|rate|>=0), hold 8h; gross "
+                "includes funding received; maker costs. Mainstream funding is small.",
+    generate=lambda data: _alt.funding_carry(data, min_abs_rate=0.0, hold_bars=8),
+    cost="maker",
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="funding_extreme_carry_8h_maker",
+    description="Fade funding only when |rate|>=1e-4 (above typical cap noise); "
+                "hold 8h; funding included in gross; maker costs.",
+    generate=lambda data: _alt.funding_carry(data, min_abs_rate=1e-4, hold_bars=8),
+    cost="maker",
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="atr_compress_breakout_15m_hold48_maker",
+    description="Same ATR-compression Donchian rule on 15m bars (hold 48 bars = 12h); "
+                "maker costs. Denser bars for more compress events — companion to the 1h id.",
+    generate=lambda data: _alt.atr_compress_breakout(
+        data, atr_len=14, compress_lookback=20, hold=48),
+    cost="maker",
+    timeframe="15m",
+))
+
+register(Hypothesis(
+    id="ts_mom_ret720_1h_hold168_taker",
+    description="Monthly-horizon TS momentum: sign of past 720h (~30d) return, hold 168h "
+                "(~7d), taker. Scaled from published crypto/equity momentum horizons.",
+    generate=lambda data: _alt.ts_mom_past_return(data, lookback=720, hold=168),
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="fade_donchian_48_1h_hold24_taker",
+    description="Mean-revert Donchian 48: fade closes beyond the prior 48-bar channel; "
+                "hold 24h; taker. Opposite premise to donchian_breakout_48.",
+    generate=lambda data: _alt.donchian_fade(data, channel=48, hold=24),
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="ts_mom_ret720_1h_hold168_maker",
+    description="Same monthly TS mom (720h lookback, 168h hold) with maker costs. "
+                "Cost-variant of ts_mom_ret720_1h_hold168_taker.",
+    generate=lambda data: _alt.ts_mom_past_return(data, lookback=720, hold=168),
+    cost="maker",
+    timeframe="1h",
+))
+
+register(Hypothesis(
+    id="ts_mom_funding_align_720_168_maker",
+    description="Monthly TS mom only when funding rate sign agrees with the side; "
+                "maker costs. Filter companion to ts_mom_ret720_1h_hold168_taker.",
+    generate=lambda data: _alt.ts_mom_with_funding(
+        data, lookback=720, hold=168, min_abs_rate=0.0),
+    cost="maker",
+    timeframe="1h",
+))
+
+
+# -- Hyperliquid venue (OHLCV from api.hyperliquid.xyz; HL fee presets) ------- #
+# Run with: python -m maya.research run <id> --source hyperliquid
+
+register(Hypothesis(
+    id="hl_ts_mom_ret168_1h_hold24_sdk",
+    description="HL 1h: sign of past 168h return, hold 24h; Hyperliquid SDK fees "
+                "(~6bps RT, no builder). Measured on HL candles.",
+    generate=lambda data: _alt.ts_mom_past_return(data, lookback=168, hold=24),
+    cost="hl_sdk",
+    timeframe="1h",
+    required_source="hyperliquid",
+))
+
+register(Hypothesis(
+    id="hl_ts_mom_sma48_1h_hold24_sdk",
+    description="HL 1h: SMA(48) TS mom, hold 24h; Hyperliquid SDK fees (~6bps RT).",
+    generate=lambda data: _alt.ts_mom_sma(data, lookback=48, hold=24),
+    cost="hl_sdk",
+    timeframe="1h",
+    required_source="hyperliquid",
+))
+
+register(Hypothesis(
+    id="hl_ts_mom_ret720_1h_hold168_sdk",
+    description="HL 1h: monthly TS mom (720/168) with Hyperliquid SDK fees. "
+                "Short HL history may starve trade count vs the Binance window.",
+    generate=lambda data: _alt.ts_mom_past_return(data, lookback=720, hold=168),
+    cost="hl_sdk",
+    timeframe="1h",
+    required_source="hyperliquid",
+))
+
+register(Hypothesis(
+    id="hl_funding_carry_8h_sdk",
+    description="HL funding carry (fade payers; non-overlapping 8h holds; accrue "
+                "settlements after entry); SDK fees.",
+    generate=lambda data: _alt.funding_carry(data, min_abs_rate=0.0, hold_bars=8),
+    cost="hl_sdk",
+    timeframe="1h",
+    required_source="hyperliquid",
+))
+
+register(Hypothesis(
+    id="hl_donchian_breakout_48_1h_hold24_sdk",
+    description="HL Donchian 48 breakout, hold 24h; Hyperliquid SDK fees.",
+    generate=lambda data: _alt.donchian_breakout(data, channel=48, hold=24),
+    cost="hl_sdk",
+    timeframe="1h",
+    required_source="hyperliquid",
+))
+
+register(Hypothesis(
+    id="hl_ts_mom_ret168_1h_hold24_mm",
+    description="Same as hl_ts_mom_ret168_1h_hold24_sdk but MetaMask builder path "
+                "(~26bps RT at the 10bps builder cap).",
+    generate=lambda data: _alt.ts_mom_past_return(data, lookback=168, hold=24),
+    cost="hl_mm",
+    timeframe="1h",
+    required_source="hyperliquid",
+))
+
+
+# -- Daily / weekly (literature: Treo, Robot Wealth; Binance perp panel) ------ #
+
+register(Hypothesis(
+    id="xs_funding_rank_weekly_taker",
+    description="Weekly cross-sectional funding rank: long 10 lowest-funding / short 10 "
+                "highest among liquid Binance perps (bottom 20% by 30d $ volume dropped); "
+                "hold 7d; include funding PnL; taker.",
+    generate=lambda data: _daily.xs_funding_rank_weekly(data, top_n=10, hold_days=7),
+    timeframe="1d",
+    required_source="robotwealth",
+))
+
+register(Hypothesis(
+    id="btc_trend_mom_daily_taker",
+    description="Long BTC only when close>SMA(100) and 10d mom>0; hold 5d; funding "
+                "included; flat otherwise. Treo-style market filter on one coin.",
+    generate=lambda data: _daily.btc_trend_mom_daily(data, sma_len=100, mom_len=10, hold=5),
+    timeframe="1d",
+    required_source="robotwealth",
+))
+
+register(Hypothesis(
+    id="breakout_20d_daily_taker",
+    description="20-day Donchian breakout on BTC/ETH/SOL daily; hold 5d; funding included.",
+    generate=lambda data: _daily.breakout_20d_daily(data, lookback=20, hold=5),
+    timeframe="1d",
+    required_source="robotwealth",
+))
+
+register(Hypothesis(
+    id="spot_perp_funding_carry",
+    description="Classic cash-and-carry: long spot + short perp to collect funding.",
+    generate=lambda data: [],
+    timeframe="1d",
+    required_source="robotwealth",
+    blocked="needs spot inventory and basis margin; Maya is perps-only today",
 ))
